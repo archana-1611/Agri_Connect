@@ -286,7 +286,7 @@ const fetchIPLocation = async () => {
 };
 
 export default function DashboardScreen() {
-  const { user, demoRole } = useAuth();
+  const { user, demoRole, demoMode } = useAuth();
   const { resources, loading: resourcesLoading } = useResources();
   const { isTamil, toggleLanguage } = useLanguage();
   const router = useRouter();
@@ -620,8 +620,110 @@ export default function DashboardScreen() {
     }
   };
 
-  const handleMessage = (item: any) => {
-    router.push('/messages');
+  const handleMessage = async (item: any) => {
+    if (!user) {
+      router.push('/auth');
+      return;
+    }
+
+    const isResource = !!isBuyer;
+    const receiverId = isResource ? item.user_id : item.id;
+    const resourceId = isResource ? item.id : null;
+    const resourceTitle = isResource ? (item.name || item.title) : 'Direct Negotiation';
+    const targetName = isResource ? (item.sellerName || item.name) : (item.nameTa || item.name);
+    const targetLoc = item.locationName || item.location || 'Tamil Nadu';
+
+    if (receiverId && String(receiverId) === String(user.id)) {
+      Alert.alert(isTamil ? 'தகவல்' : 'Info', isTamil ? 'இது உங்களின் சொந்த பட்டியல்!' : 'This is your own resource listing!');
+      return;
+    }
+
+    try {
+      let chatId = `chat-${Date.now()}`;
+      let created = false;
+
+      if (!demoMode && process.env.EXPO_PUBLIC_SUPABASE_URL) {
+        try {
+          const { data: existingChats } = await supabase
+            .from('chat_requests')
+            .select('*')
+            .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`);
+
+          const existing = (existingChats || []).find(c => {
+            if (isResource && resourceId) {
+              return String(c.resource_id) === String(resourceId) && (String(c.sender_id) === String(user.id) || String(c.receiver_id) === String(user.id));
+            } else {
+              return (String(c.sender_id) === String(user.id) && String(c.receiver_id) === String(receiverId)) ||
+                     (String(c.sender_id) === String(receiverId) && String(c.receiver_id) === String(user.id));
+            }
+          });
+
+          if (existing) {
+            chatId = String(existing.id);
+            if (existing.status !== 'accepted') {
+              await supabase.from('chat_requests').update({ status: 'accepted' }).eq('id', existing.id);
+            }
+            created = true;
+          } else {
+            const { data: newReq, error: insertErr } = await supabase
+              .from('chat_requests')
+              .insert([{
+                sender_id: user.id,
+                receiver_id: receiverId,
+                resource_id: resourceId,
+                resource_title: resourceTitle,
+                status: 'accepted'
+              }])
+              .select();
+
+            if (!insertErr && newReq && newReq.length > 0) {
+              chatId = String(newReq[0].id);
+              created = true;
+            }
+          }
+        } catch (dbErr) {
+          console.warn('Supabase chat lookup/creation failed in dashboard:', dbErr);
+        }
+      }
+
+      if (!created) {
+        const stored = await AsyncStorage.getItem('local_chats');
+        const localChats = stored ? JSON.parse(stored) : [];
+
+        const existingLocal = localChats.find((c: any) => {
+          if (isResource && resourceId) {
+            return String(c.resource_id) === String(resourceId);
+          } else {
+            return (String(c.sender_id) === String(user.id) && String(c.receiver_id) === String(receiverId)) ||
+                   (String(c.sender_id) === String(receiverId) && String(c.receiver_id) === String(user.id));
+          }
+        });
+
+        if (existingLocal) {
+          chatId = String(existingLocal.id);
+        } else {
+          chatId = `chat-req-${Date.now()}`;
+          const newChatObj = {
+            id: chatId,
+            sender_id: user.id,
+            receiver_id: receiverId,
+            resource_id: resourceId,
+            resource_title: resourceTitle,
+            status: 'accepted',
+            created_at: new Date().toISOString(),
+            sender: { full_name: user.user_metadata?.full_name || 'User', location: 'Tamil Nadu' },
+            receiver: { full_name: targetName, location: targetLoc }
+          };
+          localChats.unshift(newChatObj);
+          await AsyncStorage.setItem('local_chats', JSON.stringify(localChats));
+        }
+      }
+
+      router.push(`/chat/${chatId}?buyerName=${encodeURIComponent(targetName)}&buyerLoc=${encodeURIComponent(targetLoc)}&resourceId=${encodeURIComponent(resourceId || '')}&resourceTitle=${encodeURIComponent(resourceTitle)}` as any);
+    } catch (err: any) {
+      console.error('Error starting negotiation in dashboard:', err);
+      Alert.alert('Error', 'Failed to start chat session');
+    }
   };
 
   const userName = user?.user_metadata?.full_name || (isTamil ? 'விவசாயி' : 'Farmer');

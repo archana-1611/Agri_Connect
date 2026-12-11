@@ -16,26 +16,41 @@ router.get('/all', async (req, res) => {
     const { data: profiles } = await supabasePublic.from('profiles').select('*');
     const profileMap = new Map((profiles || []).map(p => [String(p.id), p]));
 
+    // Fetch resources to attach active listings and listed crops to each profile
+    const { data: resources } = await supabasePublic
+      .from('resources')
+      .select('id, title, category, price, quantity, location, image_url, user_id');
+
     let enriched = [];
     if (supabaseAdmin) {
       const { data: { users } } = await supabaseAdmin.auth.admin.listUsers();
       enriched = (users || []).map(u => {
         const p = profileMap.get(String(u.id));
         const role = u.user_metadata?.role || (u.email === 'thouqeerahmed07@gmail.com' || u.user_metadata?.full_name === 'TQ' ? 'buyer' : 'Farmer');
+        const userListings = (resources || []).filter(r => String(r.user_id) === String(u.id));
         return {
           id: u.id,
           full_name: p?.full_name || u.user_metadata?.full_name || u.email?.split('@')[0] || 'User',
           phone: p?.phone || u.user_metadata?.phone || u.phone || '+91 80720 95395',
           location: p?.location || u.user_metadata?.location || 'Tamil Nadu',
           role: role,
-          farm_name: p?.farm_name || ''
+          farm_name: p?.farm_name || u.user_metadata?.farm_name || '',
+          listings_count: userListings.length,
+          listings: userListings,
+          listed_crops: userListings.map(r => r.title)
         };
       });
     } else {
-      enriched = (profiles || []).map(p => ({
-        ...p,
-        role: p.full_name === 'TQ' || p.id === 'd18f5a68-8da1-4c34-ab86-c6f21b11f497' ? 'buyer' : 'Farmer'
-      }));
+      enriched = (profiles || []).map(p => {
+        const userListings = (resources || []).filter(r => String(r.user_id) === String(p.id));
+        return {
+          ...p,
+          role: p.full_name === 'TQ' || p.id === 'd18f5a68-8da1-4c34-ab86-c6f21b11f497' ? 'buyer' : 'Farmer',
+          listings_count: userListings.length,
+          listings: userListings,
+          listed_crops: userListings.map(r => r.title)
+        };
+      });
     }
 
     res.json(enriched);

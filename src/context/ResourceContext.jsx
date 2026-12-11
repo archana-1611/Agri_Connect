@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { api } from '../lib/api';
+import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 
 const ResourceContext = createContext();
@@ -13,8 +14,20 @@ export const ResourceProvider = ({ children }) => {
   const fetchResources = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await api.get('/resources');
+      let data;
+      try {
+        data = await api.get('/resources');
+      } catch (backendErr) {
+        console.warn('Backend /api/resources fetch failed, attempting direct Supabase fallback:', backendErr);
+        const { data: sbData, error: sbErr } = await supabase
+          .from('resources')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (sbErr) throw sbErr;
+        data = sbData;
+      }
       setResources(data || []);
+      setError(null);
     } catch (err) {
       console.error('Error fetching resources:', err);
       setError(err.message);

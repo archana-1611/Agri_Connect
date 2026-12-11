@@ -32,8 +32,13 @@ const ResourceDetails = () => {
   const [editImage, setEditImage] = useState('');
 
   const resource = resources.find(r => String(r.id) === String(id));
+  const userPhoneClean = user?.user_metadata?.phone ? user.user_metadata.phone.replace(/\D/g, '') : '';
+  const sellerPhoneClean = (resource?.seller_phone || seller?.phone || '').replace(/\D/g, '');
+  const phoneMatches = Boolean(userPhoneClean && sellerPhoneClean && (userPhoneClean === sellerPhoneClean || userPhoneClean.endsWith(sellerPhoneClean) || sellerPhoneClean.endsWith(userPhoneClean)));
+
   const isOwner = Boolean(user && resource && (
     String(user.id) === String(resource.user_id) ||
+    phoneMatches ||
     (user.user_metadata?.full_name && resource.seller_name && user.user_metadata.full_name.trim().toLowerCase() === resource.seller_name.trim().toLowerCase())
   ));
 
@@ -194,7 +199,7 @@ const ResourceDetails = () => {
 
   return (
     <div className="container" style={{paddingTop: '6rem', paddingBottom: '6rem'}}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
         <Link to="/marketplace" className="text-muted" style={{display: 'inline-flex', alignItems: 'center', gap: '0.5rem'}}>
           <ArrowLeft size={16} /> Back to Marketplace
         </Link>
@@ -208,6 +213,38 @@ const ResourceDetails = () => {
           </button>
         )}
       </div>
+
+      {isOwner && (
+        <div style={{
+          background: 'linear-gradient(135deg, #fefce8 0%, #fef9c3 100%)',
+          border: '1.5px solid #facc15',
+          borderRadius: '12px',
+          padding: '0.85rem 1.25rem',
+          marginBottom: '1.5rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '1rem',
+          flexWrap: 'wrap'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            <Sparkles size={20} style={{ color: '#854d0e' }} />
+            <div>
+              <strong style={{ color: '#854d0e', fontSize: '0.95rem' }}>⭐ Your Seller Listing</strong>
+              <p style={{ margin: 0, fontSize: '0.8rem', color: '#a16207' }}>
+                This listing was posted by your registered seller account ({resource.seller_name || seller?.full_name || 'Your Account'}). You can edit and update details directly.
+              </p>
+            </div>
+          </div>
+          <button 
+            onClick={openEditModal}
+            className="btn btn-primary"
+            style={{ padding: '0.45rem 1rem', fontSize: '0.82rem', borderRadius: '8px', backgroundColor: '#15803d', borderColor: '#15803d' }}
+          >
+            <Edit2 size={14} /> Edit Listing
+          </button>
+        </div>
+      )}
 
       <div className="glass" style={{borderRadius: 'var(--radius-lg)', overflow: 'hidden', display: 'flex', flexDirection: 'column'}}>
         <div style={{display: 'flex', flexWrap: 'wrap'}}>

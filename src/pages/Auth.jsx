@@ -82,6 +82,9 @@ const Auth = () => {
 
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
+  
+  // OTP state
+  const [otp, setOtp] = useState('');
 
   // Location state
   const [exactLocation, setExactLocation] = useState(null);
@@ -163,6 +166,32 @@ const Auth = () => {
         }
     );
   };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    if (!otp || otp.length !== 6) {
+      setError(isTamil ? 'சரியான 6 இலக்க குறியீட்டை உள்ளிடவும்' : 'Please enter a valid 6-digit OTP');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    
+    try {
+      const response = await api.post('/auth/verify-otp', { email: verificationEmail, otp });
+      setResendSuccessMessage('');
+      setMessage(isTamil ? 'கணக்கு வெற்றிகரமாக சரிபார்க்கப்பட்டது! இப்போது உள்நுழையவும்.' : 'Account verified successfully! Please log in.');
+      setVerificationEmail(null);
+      setIsLogin(true);
+      setLoginId(verificationEmail);
+      setPassword('');
+      setOtp('');
+    } catch (err) {
+      setError(err.message || (isTamil ? 'OTP சரிபார்ப்பு தோல்வியடைந்தது' : 'Failed to verify OTP'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
 
   const handleResendVerification = async (targetEmail) => {
     if (!targetEmail) return;
@@ -456,18 +485,18 @@ const Auth = () => {
               </button>
 
               {verificationEmail ? (
-                <div className="auth-form flex-column gap-3">
+                <form onSubmit={handleVerifyOtp} className="auth-form flex-column gap-3">
                   <div className="card-welcome-header mb-4 text-center">
                     <div className="verification-icon-wrapper mb-3" style={{ display: 'inline-flex', padding: '1rem', borderRadius: '50%', background: 'rgba(22, 163, 74, 0.1)', color: '#16a34a' }}>
                       <Mail size={32} />
                     </div>
                     <h2 className="welcome-title">
-                      {isTamil ? 'மின்னஞ்சலைச் சரிபார்க்கவும்' : 'Verify Your Email'}
+                      {isTamil ? 'கணக்கை சரிபார்க்கவும்' : 'Verify Your Account'}
                     </h2>
                     <p className="welcome-subtitle mt-2">
                       {isTamil 
-                        ? 'உங்கள் கணக்கைச் செயல்படுத்த சரிபார்ப்பு மின்னஞ்சல் அனுப்பப்பட்டுள்ளது.'
-                        : 'A verification link has been sent to activate your account.'}
+                        ? 'உங்கள் மின்னஞ்சலுக்கு அனுப்பப்பட்ட OTP ஐ உள்ளிடவும்.'
+                        : 'Enter the OTP sent to your email to verify your account.'}
                     </p>
                   </div>
 
@@ -488,29 +517,49 @@ const Auth = () => {
                   <div className="glass-alert mb-4" style={{ borderColor: '#2e7d32', background: 'rgba(46, 125, 50, 0.05)', padding: '1rem', borderRadius: '8px', fontSize: '0.9rem', lineHeight: '1.5' }}>
                     <p className="mb-2" style={{ color: '#ffffff' }}>
                       {isTamil 
-                        ? 'நாங்கள் சரிபார்ப்பு இணைப்பை அனுப்பியுள்ளோம்:' 
-                        : 'We sent a verification link to:'}
+                        ? 'நாங்கள் OTP குறியீட்டை அனுப்பியுள்ளோம்:' 
+                        : 'We sent a One-Time Password (OTP) to:'}
                     </p>
                     <strong style={{ display: 'block', fontSize: '1rem', color: '#fde047', margin: '0.5rem 0' }}>{verificationEmail}</strong>
-                    <p style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.7)' }}>
-                      {isTamil 
-                        ? 'உங்கள் கணக்கைச் செயல்படுத்த உங்கள் இன்பாக்ஸில் உள்ள இணைப்பைக் கிளிக் செய்க.'
-                        : 'Please check your inbox and click the link to activate your account.'}
-                    </p>
                   </div>
+
+                  <div className="form-group">
+                    <label className="input-label" style={{ color: 'white' }}>{isTamil ? 'OTP குறியீடு' : 'OTP Code'}</label>
+                    <div className="input-with-icon">
+                      <Lock size={18} className="input-icon" />
+                      <input 
+                        type="text" 
+                        placeholder="123456" 
+                        required 
+                        value={otp} 
+                        onChange={e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} 
+                        className="form-input-white"
+                        style={{ letterSpacing: '0.5em', fontSize: '1.2rem', textAlign: 'center', paddingLeft: '0' }}
+                        data-testid="otp-input"
+                      />
+                    </div>
+                  </div>
+
+                  <button 
+                    type="submit" 
+                    className="btn btn-primary w-100 mt-2 flex-center btn-lg auth-submit-btn-premium" 
+                    disabled={loading || otp.length !== 6}
+                  >
+                    <span>{loading ? '...' : (isTamil ? 'சரிபார்' : 'Verify Account')}</span>
+                    <ArrowRight size={18} />
+                  </button>
 
                   <button 
                     type="button" 
                     onClick={() => handleResendVerification(verificationEmail)}
-                    className="btn btn-primary w-100 mt-2 flex-center btn-lg auth-submit-btn-premium" 
+                    className="btn-link-green w-100 mt-2 flex-center" 
                     disabled={loading || resendCooldown > 0}
                   >
                     <span>
                       {resendCooldown > 0 
-                        ? (isTamil ? `மீண்டும் அனுப்பவும் (${resendCooldown}s)` : `Resend Link (${resendCooldown}s)`)
-                        : (isTamil ? 'மின்னஞ்சலை மீண்டும் அனுப்பவும்' : 'Resend Verification Email')}
+                        ? (isTamil ? `மீண்டும் அனுப்பவும் (${resendCooldown}s)` : `Resend OTP (${resendCooldown}s)`)
+                        : (isTamil ? 'OTP-ஐ மீண்டும் அனுப்பவும்' : 'Resend OTP')}
                     </span>
-                    <ArrowRight size={18} />
                   </button>
 
                   <div className="text-center mt-3">
@@ -520,13 +569,14 @@ const Auth = () => {
                         setVerificationEmail(null);
                         setError('');
                         setResendSuccessMessage('');
+                        setOtp('');
                       }} 
                       className="btn-link-green"
                     >
                       {isTamil ? 'உள்நுழைவுக்குத் திரும்பு' : 'Back to Login'}
                     </button>
                   </div>
-                </div>
+                </form>
               ) : isForgotPassword ? (
                 <form onSubmit={handleForgotPassword} className="auth-form flex-column gap-3">
                   <div className="card-welcome-header mb-4">

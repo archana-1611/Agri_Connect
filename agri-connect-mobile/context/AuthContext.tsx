@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { supabase } from '../lib/supabase';
 import { Session, User } from '@supabase/supabase-js';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SafeStorage as AsyncStorage } from '../lib/supabase';
 import { DEMO_PROFILES } from '../constants/DemoData';
 
 type AuthContextType = {
@@ -86,8 +86,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         clearTimeout(fallbackTimeout);
 
         if (sessionError) {
-          console.warn("Invalid or expired session detected, clearing session storage:", sessionError.message);
-          await supabase.auth.signOut().catch(() => {});
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
           setUser(null);
           setSession(null);
         } else if (data?.session) {
@@ -95,12 +94,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           setUser(data.session.user);
         }
       } catch (err: any) {
-        console.error("Error fetching session:", err);
-        if (err?.message?.includes('Refresh Token')) {
-          await supabase.auth.signOut().catch(() => {});
-          setUser(null);
-          setSession(null);
-        }
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        setUser(null);
+        setSession(null);
       } finally {
         setLoading(false);
       }
@@ -192,7 +188,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (demoMode) {
         await clearDemoSession();
       } else {
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
       }
     },
     loginAsDemo,

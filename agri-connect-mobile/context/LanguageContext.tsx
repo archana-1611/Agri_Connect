@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SafeStorage as AsyncStorage } from '../lib/supabase';
 
 type LanguageContextType = {
   isTamil: boolean;

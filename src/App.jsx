@@ -18,6 +18,7 @@ import SustainabilityDashboard from './pages/SustainabilityDashboard';
 import DemandForecast from './pages/DemandForecast';
 import ResetPassword from './pages/ResetPassword';
 import TermsPrivacy from './pages/TermsPrivacy';
+import ErrorBoundary from './components/ErrorBoundary';
 import './App.css';
 
 // Protected Route wrapper
@@ -86,6 +87,7 @@ function AppContent() {
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
           <Route path="/messages" element={<ProtectedRoute><Messages /></ProtectedRoute>} />
           <Route path="/chat/:id" element={<ProtectedRoute><ChatRoom /></ProtectedRoute>} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </main>
       {!isGuestPage && <Footer />}
@@ -95,15 +97,17 @@ function AppContent() {
 
 function App() {
   return (
-    <LanguageProvider>
-      <AuthProvider>
-        <ResourceProvider>
-          <Router>
-            <AppContent />
-          </Router>
-        </ResourceProvider>
-      </AuthProvider>
-    </LanguageProvider>
+    <ErrorBoundary>
+      <LanguageProvider>
+        <AuthProvider>
+          <ResourceProvider>
+            <Router>
+              <AppContent />
+            </Router>
+          </ResourceProvider>
+        </AuthProvider>
+      </LanguageProvider>
+    </ErrorBoundary>
   );
 }
 

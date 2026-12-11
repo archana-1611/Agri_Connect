@@ -15,6 +15,8 @@ import {
 import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 const TAMILNADU_DISTRICTS = [
   'Coimbatore', 'Chennai', 'Salem', 'Erode', 'Madurai', 'Tiruchirappalli', 
   'Thanjavur', 'Tiruppur', 'Dindigul', 'Vellore', 'Thoothukudi', 'Tirunelveli', 
@@ -34,6 +36,7 @@ export default function ProfileScreen() {
   const [loading, setLoading] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [inquiriesMap, setInquiriesMap] = useState<Record<string, number>>({});
 
   // Upgrade Form States
   const [farmName, setFarmName] = useState('');
@@ -61,6 +64,65 @@ export default function ProfileScreen() {
       setEditDistrict(profileLocation);
     }
   }, [user]);
+
+  useEffect(() => {
+    const fetchInquiriesCount = async () => {
+      if (!user) return;
+      try {
+        const counts: Record<string, number> = {};
+
+        // 1. Fetch from Supabase chat_requests table if configured
+        if (process.env.EXPO_PUBLIC_SUPABASE_URL) {
+          const { data } = await supabase
+            .from('chat_requests')
+            .select('resource_id, resource_title, sender_id, receiver_id');
+
+          (data || []).forEach(req => {
+            if (req.resource_id) {
+              counts[String(req.resource_id)] = (counts[String(req.resource_id)] || 0) + 1;
+            }
+            if (req.resource_title) {
+              counts[String(req.resource_title)] = (counts[String(req.resource_title)] || 0) + 1;
+            }
+          });
+        }
+
+        // 2. Fetch local_chats from AsyncStorage
+        const localChatsStored = await AsyncStorage.getItem('local_chats');
+        if (localChatsStored) {
+          const localChats = JSON.parse(localChatsStored);
+          localChats.forEach((c: any) => {
+            if (c.resource_id) {
+              counts[String(c.resource_id)] = (counts[String(c.resource_id)] || 0) + 1;
+            }
+            if (c.resource_title) {
+              counts[String(c.resource_title)] = (counts[String(c.resource_title)] || 0) + 1;
+            }
+          });
+        }
+
+        // 3. Fetch local_pendings from AsyncStorage
+        const localPendingsStored = await AsyncStorage.getItem('local_pendings');
+        if (localPendingsStored) {
+          const localPendings = JSON.parse(localPendingsStored);
+          localPendings.forEach((c: any) => {
+            if (c.resource_id) {
+              counts[String(c.resource_id)] = (counts[String(c.resource_id)] || 0) + 1;
+            }
+            if (c.resource_title) {
+              counts[String(c.resource_title)] = (counts[String(c.resource_title)] || 0) + 1;
+            }
+          });
+        }
+
+        setInquiriesMap(counts);
+      } catch (err) {
+        console.warn('Error fetching inquiries count in mobile Profile:', err);
+      }
+    };
+
+    fetchInquiriesCount();
+  }, [user, resources]);
 
   const handleLogout = async () => {
     Alert.alert(
@@ -303,7 +365,12 @@ export default function ProfileScreen() {
                   <View style={styles.analyticItem}>
                     <MessageSquare color="#15803d" size={14} />
                     <Text style={[styles.analyticText, {color: '#15803d', fontWeight: 'bold'}]}>
-                      {isTamil ? '3 விசாரணைகள்' : '3 Inquiries'}
+                      {(() => {
+                        const count = inquiriesMap[String(listing.id)] || inquiriesMap[String(listing.title)] || 0;
+                        return isTamil 
+                          ? `${count} விசாரணைகள்` 
+                          : `${count} ${count === 1 ? 'Inquiry' : 'Inquiries'}`;
+                      })()}
                     </Text>
                   </View>
                   <View style={styles.analyticItem}>

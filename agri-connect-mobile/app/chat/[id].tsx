@@ -3,13 +3,16 @@ import { View, Text, StyleSheet, TextInput, TouchableOpacity, FlatList, Keyboard
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { useResources } from '../../context/ResourceContext';
 import { supabase } from '../../lib/supabase';
 import { Send, MapPin, Handshake, ChevronLeft } from 'lucide-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function ChatRoomScreen() {
-  const { id: requestId, buyerName, buyerLoc } = useLocalSearchParams();
+  const { id: requestId, buyerName, buyerLoc, resourceId, resourceTitle } = useLocalSearchParams();
   const { user, demoMode } = useAuth();
   const { isTamil } = useLanguage();
+  const { resources } = useResources();
   const router = useRouter();
 
   const [messages, setMessages] = useState<any[]>([]);
@@ -17,6 +20,7 @@ export default function ChatRoomScreen() {
   const [request, setRequest] = useState<any>(null);
   const [otherUser, setOtherUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [isReadOnly, setIsReadOnly] = useState(false);
   
   // Negotiation pricing offer state
   const [offerPrice, setOfferPrice] = useState('');
@@ -66,6 +70,54 @@ export default function ChatRoomScreen() {
     ];
   };
 
+  const checkResourceStatus = async (targetResId?: string, targetResTitle?: string) => {
+    const resId = targetResId || (resourceId ? decodeURIComponent(resourceId as string) : null);
+    const resTitle = targetResTitle || (resourceTitle ? decodeURIComponent(resourceTitle as string) : null);
+
+    const isResourceBound = !!resId || (!!resTitle && resTitle !== 'Direct Negotiation');
+    if (!isResourceBound) {
+      setIsReadOnly(false);
+      return;
+    }
+
+    try {
+      // 1. Check local deletions in AsyncStorage
+      const deletedStored = await AsyncStorage.getItem('deleted_resource_ids');
+      const deletedIds = deletedStored ? JSON.parse(deletedStored) : [];
+      if (resId && (deletedIds.includes(String(resId)) || deletedIds.includes(Number(resId)))) {
+        setIsReadOnly(true);
+        return;
+      }
+
+      // 2. Check in-memory resources context
+      let existsInState = false;
+      if (resId) {
+        existsInState = resources.some(r => String(r.id) === String(resId));
+      } else if (resTitle) {
+        existsInState = resources.some(r => String(r.title).toLowerCase() === String(resTitle).toLowerCase());
+      }
+
+      if (existsInState) {
+        setIsReadOnly(false);
+        return;
+      }
+
+      // 3. If in Supabase mode and has resId, check Supabase DB
+      if (!demoMode && process.env.EXPO_PUBLIC_SUPABASE_URL && resId && !String(resId).startsWith('local-')) {
+        const { data: dbRes } = await supabase.from('resources').select('id').eq('id', resId);
+        if (dbRes && dbRes.length > 0) {
+          setIsReadOnly(false);
+          return;
+        }
+      }
+
+      // If we checked all sources and the resource was not found, mark as read-only
+      setIsReadOnly(true);
+    } catch (e) {
+      console.warn("Resource status check error:", e);
+    }
+  };
+
   const fetchChatDetails = async () => {
     if (!user || !requestId) return;
     try {
@@ -112,10 +164,12 @@ export default function ChatRoomScreen() {
         // Build mock layout based on search params or mock details
         const resolvedName = buyerName ? decodeURIComponent(buyerName as string) : 'Green Valley Dairy Farm';
         const resolvedLoc = buyerLoc ? decodeURIComponent(buyerLoc as string) : 'Coimbatore, TN';
+        const resolvedTitle = resourceTitle ? decodeURIComponent(resourceTitle as string) : (isTamil ? 'விவசாய பயிர்க்கழிவு விவாதம்' : 'Dry Biomass Residues');
 
         loadedReq = {
           id: requestId,
-          resource_title: isTamil ? 'விவசாய பயிர்க்கழிவு விவாதம்' : 'Dry Biomass Residues',
+          resource_id: resourceId ? decodeURIComponent(resourceId as string) : null,
+          resource_title: resolvedTitle,
           status: 'accepted'
         };
 
@@ -130,6 +184,8 @@ export default function ChatRoomScreen() {
       setRequest(loadedReq);
       setOtherUser(loadedOther);
       setMessages(loadedMsgs);
+
+      await checkResourceStatus(loadedReq?.resource_id, loadedReq?.resource_title);
     } catch (err: any) {
       console.error('Error fetching chat details:', err);
       Alert.alert('Error', 'Could not open chat room');
@@ -347,21 +403,33 @@ export default function ChatRoomScreen() {
         </View>
       </View>
 
+      {/* Read Only Banner when resource is deleted */}
+      {isReadOnly && (
+        <View style={styles.readOnlyBanner}>
+          <Text style={styles.readOnlyText}>
+            🚫 {isTamil 
+              ? 'இந்த பயிர்க்கழிவு நீக்கப்பட்டது. உரையாடல் வாசிப்பு முறையில் உள்ளது.' 
+              : 'This crop is no longer available. Chat is now in read-only mode.'}
+          </Text>
+        </View>
+      )}
+
       {/* Bargaining Offer Form Toolbar */}
       <View style={styles.bargainBar}>
         <Handshake color="#ca8a04" size={20} />
         <TextInput 
-          style={styles.bargainInput}
+          style={[styles.bargainInput, isReadOnly && { backgroundColor: '#f1f5f9' }]}
           placeholder={isTamil ? "விலை பேரம் பேசு ₹..." : "Counter Bargain Offer ₹..."}
           keyboardType="numeric"
           value={offerPrice}
           onChangeText={setOfferPrice}
           placeholderTextColor="#a16207"
+          editable={!isReadOnly}
         />
         <TouchableOpacity 
-          style={styles.bargainBtn} 
+          style={[styles.bargainBtn, isReadOnly && { opacity: 0.5 }]} 
           onPress={handleProposePrice}
-          disabled={proposingOffer || !offerPrice}
+          disabled={proposingOffer || !offerPrice || isReadOnly}
         >
           {proposingOffer ? (
             <ActivityIndicator color="white" size="small" />
@@ -388,17 +456,22 @@ export default function ChatRoomScreen() {
         {/* Text Input Footer */}
         <View style={styles.inputArea}>
           <TextInput 
-            style={styles.textInput}
-            placeholder={isTamil ? "செய்தியை தட்டச்சு செய்க..." : "Discuss crop logistics or price..."}
-            placeholderTextColor="#94a3b8"
+            style={[styles.textInput, isReadOnly && { backgroundColor: '#e2e8f0', color: '#64748b' }]}
+            placeholder={
+              isReadOnly 
+                ? (isTamil ? 'அரட்டை முடக்கப்பட்டது - கழிவு நீக்கப்பட்டது' : 'Chat disabled - crop no longer available')
+                : (isTamil ? "செய்தியை தட்டச்சு செய்க..." : "Discuss crop logistics or price...")
+            }
+            placeholderTextColor={isReadOnly ? "#64748b" : "#94a3b8"}
             value={newMessage}
             onChangeText={setNewMessage}
             onSubmitEditing={handleSendMessage}
+            editable={!isReadOnly}
           />
           <TouchableOpacity 
-            style={[styles.sendBtn, !newMessage.trim() && { opacity: 0.6 }]} 
+            style={[styles.sendBtn, (!newMessage.trim() || isReadOnly) && { opacity: 0.5 }]} 
             onPress={handleSendMessage}
-            disabled={!newMessage.trim()}
+            disabled={!newMessage.trim() || isReadOnly}
           >
             <Send color="white" size={16} />
           </TouchableOpacity>
@@ -440,5 +513,7 @@ const styles = StyleSheet.create({
   timeText: { fontSize: 9, color: '#94a3b8', marginTop: 4 },
   inputArea: { flexDirection: 'row', padding: 10, backgroundColor: 'white', borderTopWidth: 1, borderTopColor: '#f1f5f9', gap: 10, alignItems: 'center' },
   textInput: { flex: 1, backgroundColor: '#f1f5f9', borderRadius: 24, paddingHorizontal: 16, paddingVertical: 8, fontSize: 14, color: '#1f2937' },
-  sendBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#15803d', justifyContent: 'center', alignItems: 'center' }
+  sendBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#15803d', justifyContent: 'center', alignItems: 'center' },
+  readOnlyBanner: { backgroundColor: '#fee2e2', padding: 10, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: '#fca5a5' },
+  readOnlyText: { color: '#b91c1c', fontSize: 12, fontWeight: 'bold', textAlign: 'center' }
 });

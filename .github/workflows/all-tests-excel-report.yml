@@ -1,0 +1,97 @@
+name: All Tests - Consolidated Excel Report
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  all-tests-excel-report:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci || npm install
+
+      - name: Start Web App in background on port 8081
+        run: |
+          npx vite --port 8081 &
+          echo "Waiting for app server on http://localhost:8081..."
+          until curl -s http://localhost:8081 > /dev/null; do
+            sleep 2
+          done
+          echo "App server is ready on http://localhost:8081!"
+
+      - name: Install dependencies for all 5 test suites
+        run: |
+          npm --prefix collabroom-tests/api-unit ci || npm --prefix collabroom-tests/api-unit install
+          npm --prefix collabroom-tests/selenium ci || npm --prefix collabroom-tests/selenium install
+          npm --prefix collabroom-tests/appium ci || npm --prefix collabroom-tests/appium install
+          npm --prefix collabroom-tests/baseline-load ci || npm --prefix collabroom-tests/baseline-load install
+          npm --prefix collabroom-tests/vulnerability ci || npm --prefix collabroom-tests/vulnerability install
+
+      - name: Run API Unit tests (300)
+        id: api_unit
+        continue-on-error: true
+        working-directory: ./collabroom-tests/api-unit
+        run: npx jest --runInBand --detectOpenHandles --json --outputFile=jest-results.json
+
+      - name: Run Selenium Web E2E tests (300)
+        id: selenium
+        continue-on-error: true
+        working-directory: ./collabroom-tests/selenium
+        run: npx jest --runInBand --detectOpenHandles --json --outputFile=jest-results.json
+
+      - name: Run Appium Mobile E2E tests (300)
+        id: appium
+        continue-on-error: true
+        working-directory: ./collabroom-tests/appium
+        run: npx jest --runInBand --detectOpenHandles --json --outputFile=jest-results.json
+
+      - name: Run Baseline & Load Performance tests (300)
+        id: baseline_load
+        continue-on-error: true
+        working-directory: ./collabroom-tests/baseline-load
+        run: npx jest --runInBand --detectOpenHandles --json --outputFile=jest-results.json
+
+      - name: Run Vulnerability Security tests (300)
+        id: vulnerability
+        continue-on-error: true
+        working-directory: ./collabroom-tests/vulnerability
+        run: npx jest --runInBand --detectOpenHandles --json --outputFile=jest-results.json
+
+      - name: Generate Separate Consolidated Excel Report for All 1,500 Tests
+        if: always()
+        run: node collabroom-tests/generate-all-tests-report.cjs
+
+      - name: Upload Consolidated All-Tests Excel Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: all-tests-excel-report
+          path: collabroom-tests/reports/all-tests-report*.xlsx
+          retention-days: 30
+
+      - name: Verify all test suites passed
+        if: always()
+        run: |
+          if [ "${{ steps.api_unit.outcome }}" != "success" ] || \
+             [ "${{ steps.selenium.outcome }}" != "success" ] || \
+             [ "${{ steps.appium.outcome }}" != "success" ] || \
+             [ "${{ steps.baseline_load.outcome }}" != "success" ] || \
+             [ "${{ steps.vulnerability.outcome }}" != "success" ]; then
+            echo "One or more test suites failed. Check the uploaded all-tests-excel-report artifact for details."
+            exit 1
+          fi
+          echo "All 1,500 tests across all 5 suites passed!"

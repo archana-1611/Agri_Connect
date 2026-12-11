@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { 
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, StatusBar 
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView 
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { useRouter, useLocalSearchParams, usePathname } from 'expo-router';
 import { 
   ShieldCheck, FileText, Lock, ArrowLeft, CheckCircle, Scale, Eye, AlertTriangle, UserCheck 
@@ -30,7 +31,7 @@ export default function TermsScreen({ defaultTab }: { defaultTab?: 'terms' | 'pr
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
+      <StatusBar style="dark" />
       
       {/* Header Bar */}
       <View style={styles.headerBar}>

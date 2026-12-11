@@ -68,6 +68,7 @@ export default function AuthScreen() {
   // Verification states
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [otp, setOtp] = useState('');
 
   // Validation states
   const [emailError, setEmailError] = useState('');
@@ -186,22 +187,67 @@ export default function AuthScreen() {
     }
   };
 
+  const getApiUrl = () => {
+    // Android emulator uses 10.0.2.2 to access host machine's localhost
+    return Platform.OS === 'android' ? 'http://10.0.2.2:5000/api' : 'http://localhost:5000/api';
+  };
+
+  const handleVerifyOtp = async () => {
+    if (!otp || otp.length !== 6) {
+      Alert.alert(isTamil ? 'பிழை' : 'Error', isTamil ? 'சரியான 6 இலக்க குறியீட்டை உள்ளிடவும்' : 'Please enter a valid 6-digit OTP');
+      return;
+    }
+    setLoading(true);
+    
+    try {
+      const response = await fetch(`${getApiUrl()}/auth/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: pendingVerificationEmail, otp }),
+      });
+      
+      const data = await response.json();
+      
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to verify OTP');
+      }
+      
+      Alert.alert(
+        isTamil ? 'வெற்றி' : 'Success', 
+        isTamil ? 'கணக்கு வெற்றிகரமாக சரிபார்க்கப்பட்டது! இப்போது உள்நுழையவும்.' : 'Account verified successfully! Please log in.'
+      );
+      
+      setPendingVerificationEmail(null);
+      setIsLogin(true);
+      setLoginId(pendingVerificationEmail || '');
+      setPassword('');
+      setOtp('');
+    } catch (err: any) {
+      Alert.alert(isTamil ? 'பிழை' : 'Verification Error', err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleResendVerification = async (targetEmail: string) => {
     if (!targetEmail) return;
     setLoading(true);
     try {
-      const { error } = await supabase.auth.resend({
-        type: 'signup',
-        email: targetEmail
+      const response = await fetch(`${getApiUrl()}/auth/resend-verification`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: targetEmail }),
       });
-      if (error) throw error;
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Failed to resend OTP');
+      
       Alert.alert(
         isTamil ? 'வெற்றி' : 'Success',
-        isTamil ? 'சரிபார்ப்பு மின்னஞ்சல் மீண்டும் அனுப்பப்பட்டது!' : 'Verification email has been resent successfully!'
+        isTamil ? 'OTP குறியீடு மீண்டும் அனுப்பப்பட்டது!' : 'OTP has been resent successfully!'
       );
       setResendCooldown(60);
     } catch (err: any) {
-      Alert.alert(isTamil ? 'பிழை' : 'Error', err.message || 'Failed to resend verification email');
+      Alert.alert(isTamil ? 'பிழை' : 'Error', err.message || 'Failed to resend OTP');
     } finally {
       setLoading(false);
     }
@@ -250,8 +296,7 @@ export default function AuthScreen() {
         setLoading(true);
         try {
           const signupEmail = email;
-          const signupMethod = signUp || (async (credentials: any) => supabase.auth.signUp(credentials));
-          const { error } = await signupMethod({
+          const signupData = {
             email: signupEmail,
             password,
             options: {
@@ -263,13 +308,29 @@ export default function AuthScreen() {
                 location: district
               }
             }
+          };
+
+          const response = await fetch(`${getApiUrl()}/auth/register`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(signupData),
           });
-          if (error) throw error;
           
-          // Switch to verification pending view instead of login
-          setPendingVerificationEmail(signupEmail);
-          setResendCooldown(60);
-          setSignupStep(1);
+          const responseData = await response.json();
+          
+          if (!response.ok) {
+            throw new Error(responseData.error || 'Registration failed');
+          }
+          
+          if (responseData.requiresOtpVerification || responseData.requiresConfirmation) {
+            setPendingVerificationEmail(signupEmail);
+            setResendCooldown(60);
+            setSignupStep(1);
+          } else {
+            Alert.alert('Success', 'Registration successful! Please login.');
+            setIsLogin(true);
+            setSignupStep(1);
+          }
         } catch (err: any) {
           Alert.alert(isTamil ? 'பிழை' : 'Authentication Error', err.message);
         } finally {
@@ -329,39 +390,62 @@ export default function AuthScreen() {
 
             <View style={{ backgroundColor: '#f0fdf4', borderWidth: 1, borderColor: '#bcf0da', padding: 16, borderRadius: 12, marginBottom: 20 }}>
               <Text style={{ fontSize: 13, color: '#166534', fontWeight: '600', marginBottom: 4 }}>
-                {isTamil ? 'சரிபார்ப்பு மின்னஞ்சல் முகவரி:' : 'We sent a link to:'}
+                {isTamil ? 'சரிபார்ப்பு மின்னஞ்சல் முகவரி:' : 'We sent an OTP to:'}
               </Text>
               <Text style={{ fontSize: 16, color: '#15803d', fontWeight: 'bold', marginBottom: 8 }}>
                 {pendingVerificationEmail}
               </Text>
+              
+              <View style={{ marginTop: 12, marginBottom: 12 }}>
+                <TextInput
+                  style={[styles.input, { textAlign: 'center', fontSize: 24, letterSpacing: 8, paddingVertical: 12 }]}
+                  placeholder="123456"
+                  placeholderTextColor="#94a3b8"
+                  value={otp}
+                  onChangeText={(text) => setOtp(text.replace(/\D/g, '').slice(0, 6))}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                />
+              </View>
+
               <Text style={{ fontSize: 12, color: '#166534', opacity: 0.8, lineHeight: 16 }}>
                 {isTamil 
-                  ? 'மின்னஞ்சலில் உள்ள இணைப்பைக் கிளிக் செய்வதன் மூலம் உங்கள் கணக்கு செயல்படத் தொடங்கும்.'
-                  : 'Please check your inbox and click the verification link. Once verified, you can return here to log in.'}
+                  ? 'மின்னஞ்சலில் உள்ள 6 இலக்க குறியீட்டை உள்ளிடவும்.'
+                  : 'Please check your inbox and enter the 6-digit OTP.'}
               </Text>
             </View>
 
             <TouchableOpacity 
-              style={[styles.primaryButton, resendCooldown > 0 && { backgroundColor: '#cbd5e1' }]} 
-              onPress={() => handleResendVerification(pendingVerificationEmail)} 
-              disabled={loading || resendCooldown > 0}
+              style={[styles.primaryButton, { marginBottom: 12 }, (!otp || otp.length !== 6) && { opacity: 0.7 }]} 
+              onPress={handleVerifyOtp} 
+              disabled={loading || !otp || otp.length !== 6}
             >
               {loading ? (
                 <ActivityIndicator color="white" />
               ) : (
                 <Text style={styles.primaryButtonText}>
-                  {resendCooldown > 0 
-                    ? (isTamil ? `மீண்டும் அனுப்பவும் (${resendCooldown}s)` : `Resend Link (${resendCooldown}s)`)
-                    : (isTamil ? 'மின்னஞ்சலை மீண்டும் அனுப்பவும்' : 'Resend Verification Email')}
+                  {isTamil ? 'சரிபார்' : 'Verify Account'}
                 </Text>
               )}
             </TouchableOpacity>
 
             <TouchableOpacity 
-              style={styles.switchButton} 
-              onPress={() => { setPendingVerificationEmail(null); setIsLogin(true); }}
+              style={[styles.switchButton, resendCooldown > 0 && { opacity: 0.5 }]} 
+              onPress={() => handleResendVerification(pendingVerificationEmail)} 
+              disabled={loading || resendCooldown > 0}
             >
               <Text style={styles.switchText}>
+                 {resendCooldown > 0 
+                    ? (isTamil ? `மீண்டும் அனுப்பவும் (${resendCooldown}s)` : `Resend OTP (${resendCooldown}s)`)
+                    : (isTamil ? 'OTP-ஐ மீண்டும் அனுப்பவும்' : 'Resend OTP')}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={styles.switchButton} 
+              onPress={() => { setPendingVerificationEmail(null); setIsLogin(true); setOtp(''); }}
+            >
+              <Text style={[styles.switchText, { marginTop: 16 }]}>
                 {isTamil ? 'உள்நுழைவுக்குத் திரும்பு' : 'Back to Login'}
               </Text>
             </TouchableOpacity>

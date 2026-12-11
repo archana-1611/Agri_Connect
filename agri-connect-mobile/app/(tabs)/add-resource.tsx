@@ -25,7 +25,7 @@ const CROPS = [
 ];
 
 export default function AddResourceScreen() {
-  const { addResource } = useResources();
+  const { addResource, refreshResources } = useResources();
   const { isTamil } = useLanguage();
   const { user } = useAuth();
   const router = useRouter();
@@ -238,6 +238,22 @@ export default function AddResourceScreen() {
     }
   };
 
+  const getStandardCategory = (crop: string, selectedCat: string) => {
+    const cropLower = crop.toLowerCase();
+    if (cropLower.includes('paddy')) return 'Paddy Straw';
+    if (cropLower.includes('sugarcane')) return 'Sugarcane Bagasse';
+    if (cropLower.includes('coconut')) return 'Coconut Husk';
+    if (cropLower.includes('banana')) return 'Banana Stem';
+    if (cropLower.includes('maize') || cropLower.includes('corn')) return 'Corn Stalks';
+    if (cropLower.includes('groundnut')) return 'Groundnut Shells';
+    if (cropLower.includes('cotton')) return 'Cotton Stalks';
+    if (cropLower.includes('arecanut')) return 'Arecanut Husk';
+    if (cropLower.includes('millet')) return 'Millet Straw';
+    if (selectedCat === 'husk') return `${crop} Husk`;
+    if (selectedCat === 'seeds') return `${crop} Seeds`;
+    return `${crop} Straw`;
+  };
+
   const handleSubmit = async () => {
     if (!title || !quantity || !price || !location) {
       Alert.alert(
@@ -252,13 +268,15 @@ export default function AddResourceScreen() {
       // Extract district from location string
       const locClean = location.split(',')[0].trim();
       const pincodeClean = location.match(/\d{6}/) ? location.match(/\d{6}/)?.[0] || '641001' : '641001';
+      const formattedQty = String(quantity).toLowerCase().includes('kg') ? quantity : `${quantity} kg`;
+      const finalCategory = getStandardCategory(selectedCrop, category);
 
       await addResource({
         title,
         titleTa: title,
         crop: selectedCrop,
-        category,
-        quantity: `${quantity} kg`,
+        category: finalCategory,
+        quantity: formattedQty,
         price: Number(price),
         location,
         district: locClean,
@@ -268,6 +286,8 @@ export default function AddResourceScreen() {
         description: `Organically harvested surplus residues of ${selectedCrop}.`,
         descriptionTa: `ஆர்கானிக் முறையில் அறுவடை செய்யப்பட்ட ${isTamil ? (selectedCrop === 'Paddy' ? 'நெல்' : selectedCrop === 'Sugarcane' ? 'கரும்பு' : selectedCrop) : selectedCrop} உபரி கழிவுகள்.`
       });
+
+      await refreshResources();
 
       // Scan active product requests matching this listed crop residue
       const allTicketsStored = await AsyncStorage.getItem('global_support_tickets');

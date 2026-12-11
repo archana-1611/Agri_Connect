@@ -45,6 +45,12 @@ async function createMailTransporter() {
 
 const router = express.Router();
 
+// Map to store OTPs temporarily in memory. Key: email, Value: { otp: string, expiresAt: number, userId: string, profileData: object }
+const otpStore = new Map();
+
+// Helper to generate 6-digit OTP
+const generateOtp = () => Math.floor(100000 + Math.random() * 900000).toString();
+
 // Initialize Supabase Admin client if service role key is provided
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -217,10 +223,10 @@ router.post('/register', async (req, res) => {
           }
         }
 
-        console.log(`Generating signup verification link for: ${email}`);
+        console.log(`Generating signup verification OTP for: ${email}`);
         
-        // 2. Generate signup verification link
-        let verificationLink;
+        // 2. Generate signup link (we only do this to get the user ID and check if already confirmed)
+        let userId;
         try {
           const { data: linkData, error: linkError } = await supabaseAdmin.auth.admin.generateLink({
             type: 'signup',
@@ -231,9 +237,14 @@ router.post('/register', async (req, res) => {
           });
 
           if (linkError) throw linkError;
-          verificationLink = linkData.properties.action_link;
+          // Extract user ID from the link data
+          userId = linkData.user?.id || (userData?.user?.id);
+          
+          if (!userId) {
+             throw new Error("Could not determine user ID for OTP verification.");
+          }
         } catch (linkError) {
-          if (linkError.message.toLowerCase().includes('confirmed') || linkError.message.toLowerCase().includes('verified')) {
+          if (linkError.message && (linkError.message.toLowerCase().includes('confirmed') || linkError.message.toLowerCase().includes('verified'))) {
             return res.status(400).json({ 
               error: 'EMAIL_ALREADY_CONFIRMED', 
               message: 'This email is already verified. Please log in directly.' 
@@ -242,14 +253,29 @@ router.post('/register', async (req, res) => {
           throw linkError;
         }
 
-        // 3. Configure nodemailer transporter using IPv4 DNS resolution helper
+        // 3. Generate and store OTP
+        const otp = generateOtp();
+        const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes expiry
+        otpStore.set(email, { 
+          otp, 
+          expiresAt, 
+          userId,
+          profileData: {
+            full_name,
+            role,
+            district,
+            phone
+          }
+        });
+
+        // 4. Configure nodemailer transporter using IPv4 DNS resolution helper
         const transporter = await createMailTransporter();
 
-        // 4. Send email
+        // 5. Send OTP email
         const mailOptions = {
           from: process.env.SMTP_FROM || 'noreply@agriconnect.local',
           to: email,
-          subject: 'Verify your AgriConnect Account',
+          subject: 'Verify your AgriConnect Account - OTP',
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
               <div style="text-align: center; margin-bottom: 20px;">
@@ -257,10 +283,11 @@ router.post('/register', async (req, res) => {
                 <p style="color: #666; font-style: italic; margin: 5px 0 0 0;">Smart Agricultural Resource Management</p>
               </div>
               <p>Hello,</p>
-              <p>Thank you for registering with AgriConnect! Click the button below to verify your email address and activate your account:</p>
+              <p>Thank you for registering with AgriConnect! Please use the following One-Time Password (OTP) to verify your email address and activate your account:</p>
               <div style="text-align: center; margin: 30px 0;">
-                <a href="${verificationLink}" style="background-color: #2e7d32; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold; display: inline-block;">Verify Email</a>
+                <span style="background-color: #f3f4f6; border: 1px dashed #2e7d32; color: #1f2937; padding: 16px 32px; border-radius: 8px; font-weight: bold; font-size: 28px; letter-spacing: 4px; display: inline-block;">${otp}</span>
               </div>
+              <p style="text-align: center; font-size: 14px; color: #ef4444;">This OTP will expire in 10 minutes.</p>
               <p style="font-size: 12px; color: #888;">If you did not sign up for this account, you can safely ignore this email.</p>
               <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;" />
               <p style="font-size: 11px; color: #999; text-align: center;">AgriConnect Inc. Coimbatore, India</p>
@@ -269,7 +296,7 @@ router.post('/register', async (req, res) => {
         };
 
         await transporter.sendMail(mailOptions);
-        return res.json({ message: 'Verification email sent successfully via SMTP', requiresConfirmation: true });
+        return res.json({ message: 'Verification OTP sent successfully via SMTP', requiresConfirmation: true, requiresOtpVerification: true });
       } else {
         console.log(`Registering user via Supabase Admin (Auto-Confirming): ${email}`);
         
@@ -328,8 +355,8 @@ router.post('/resend-verification', async (req, res) => {
     if (supabaseAdmin && hasSmtpConfig) {
       console.log(`Resending verification link via Supabase Admin: ${email}`);
 
-      // Generate verification link
-      let verificationLink;
+      // Generate verification link (just to get user ID)
+      let userId;
       try {
         const { data, error } = await supabaseAdmin.auth.admin.generateLink({
           type: 'signup',
@@ -340,9 +367,13 @@ router.post('/resend-verification', async (req, res) => {
         });
 
         if (error) throw error;
-        verificationLink = data.properties.action_link;
+        userId = data.user?.id;
+        
+        if (!userId) {
+          throw new Error("Could not determine user ID for OTP verification.");
+        }
       } catch (linkError) {
-        if (linkError.message.toLowerCase().includes('confirmed') || linkError.message.toLowerCase().includes('verified') || linkError.message.toLowerCase().includes('already')) {
+        if (linkError.message && (linkError.message.toLowerCase().includes('confirmed') || linkError.message.toLowerCase().includes('verified') || linkError.message.toLowerCase().includes('already'))) {
           return res.status(400).json({ 
             error: 'EMAIL_ALREADY_CONFIRMED', 
             message: 'This email is already verified. Please log in directly.' 
@@ -351,6 +382,19 @@ router.post('/resend-verification', async (req, res) => {
         throw linkError;
       }
 
+      // Generate and store OTP
+      const otp = generateOtp();
+      const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes expiry
+      
+      // Merge with existing profile data if it exists in the store
+      const existingData = otpStore.get(email) || {};
+      otpStore.set(email, { 
+        ...existingData,
+        otp, 
+        expiresAt, 
+        userId
+      });
+
       // Configure nodemailer transporter using IPv4 DNS resolution helper
       const transporter = await createMailTransporter();
 
@@ -358,7 +402,7 @@ router.post('/resend-verification', async (req, res) => {
       const mailOptions = {
         from: process.env.SMTP_FROM || 'noreply@agriconnect.local',
         to: email,
-        subject: 'Verify your AgriConnect Account',
+        subject: 'Verify your AgriConnect Account - OTP',
         html: `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
             <div style="text-align: center; margin-bottom: 20px;">
@@ -366,10 +410,11 @@ router.post('/resend-verification', async (req, res) => {
               <p style="color: #666; font-style: italic; margin: 5px 0 0 0;">Smart Agricultural Resource Management</p>
             </div>
             <p>Hello,</p>
-            <p>As requested, here is your verification link to activate your AgriConnect account:</p>
+            <p>As requested, here is your new One-Time Password (OTP) to activate your AgriConnect account:</p>
             <div style="text-align: center; margin: 30px 0;">
-              <a href="${verificationLink}" style="background-color: #2e7d32; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px; font-weight: bold; display: inline-block;">Verify Email</a>
+              <span style="background-color: #f3f4f6; border: 1px dashed #2e7d32; color: #1f2937; padding: 16px 32px; border-radius: 8px; font-weight: bold; font-size: 28px; letter-spacing: 4px; display: inline-block;">${otp}</span>
             </div>
+            <p style="text-align: center; font-size: 14px; color: #ef4444;">This OTP will expire in 10 minutes.</p>
             <p style="font-size: 12px; color: #888;">If you did not request this email, you can safely ignore it.</p>
             <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;" />
             <p style="font-size: 11px; color: #999; text-align: center;">AgriConnect Inc. Coimbatore, India</p>
@@ -378,7 +423,7 @@ router.post('/resend-verification', async (req, res) => {
       };
 
       await transporter.sendMail(mailOptions);
-      return res.json({ message: 'Verification email resent successfully via SMTP' });
+      return res.json({ message: 'Verification OTP resent successfully via SMTP', requiresOtpVerification: true });
     } else {
       return res.status(400).json({ 
         error: 'SMTP_CONFIG_MISSING', 
@@ -388,6 +433,66 @@ router.post('/resend-verification', async (req, res) => {
   } catch (err) {
     console.error('Error in resend-verification:', err);
     res.status(500).json({ error: err.message || 'Failed to resend verification email' });
+  }
+});
+
+// POST /api/auth/verify-otp
+router.post('/verify-otp', async (req, res) => {
+  const { email, otp } = req.body;
+
+  if (!email || !otp) {
+    return res.status(400).json({ error: 'Email and OTP are required' });
+  }
+
+  try {
+    const storedData = otpStore.get(email);
+    
+    if (!storedData) {
+      return res.status(400).json({ error: 'Invalid or expired OTP. Please request a new one.' });
+    }
+    
+    if (Date.now() > storedData.expiresAt) {
+      otpStore.delete(email);
+      return res.status(400).json({ error: 'OTP has expired. Please request a new one.' });
+    }
+    
+    if (storedData.otp !== otp) {
+      return res.status(400).json({ error: 'Incorrect OTP. Please try again.' });
+    }
+
+    if (supabaseAdmin) {
+      // Update user to confirm email
+      const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(storedData.userId, {
+        email_confirm: true
+      });
+
+      if (updateError) {
+        throw updateError;
+      }
+
+      // Ensure profile exists after successful verification
+      const pd = storedData.profileData;
+      if (pd) {
+        await supabasePublic.from('profiles').upsert({
+          id: storedData.userId,
+          full_name: pd.full_name || email.split('@')[0],
+          phone: pd.phone || '',
+          location: pd.district || 'Coimbatore',
+          role: pd.role || 'Farmer',
+          updated_at: new Date().toISOString()
+        }).catch(err => console.warn('Profile upsert warning during OTP verify:', err.message));
+      }
+
+      // Cleanup
+      otpStore.delete(email);
+      
+      return res.json({ message: 'Email verified successfully!' });
+    } else {
+      return res.status(500).json({ error: 'Supabase Admin Key is not configured' });
+    }
+  } catch (err) {
+    console.error('Error verifying OTP:', err);
+    res.status(500).json({ error: err.message || 'Failed to verify OTP' });
   }
 });
 

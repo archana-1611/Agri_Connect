@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SafeStorage as AsyncStorage } from '../lib/supabase';
 import { DEMO_RESOURCES } from '../constants/DemoData';
 
 type Resource = any;
@@ -91,10 +91,22 @@ export const ResourceProvider = ({ children }: { children: ReactNode }) => {
   const addResource = async (resourceData: any) => {
     if (!user) throw new Error('You must be logged in to add a resource');
 
+    // Extract valid columns for Supabase 'resources' table
+    const dbPayload = {
+      title: resourceData.title,
+      category: resourceData.category,
+      price: typeof resourceData.price === 'number' ? resourceData.price : parseFloat(resourceData.price) || 0,
+      quantity: resourceData.quantity,
+      location: resourceData.location,
+      image_url: resourceData.image_url || 'https://images.unsplash.com/photo-1592860986161-0ae7901b001d?q=80&w=600',
+      description: resourceData.description || '',
+      user_id: user.id
+    };
+
     const newResource = {
       ...resourceData,
+      ...dbPayload,
       id: `local-res-${Date.now()}`,
-      user_id: user.id,
       created_at: new Date().toISOString()
     };
 
@@ -103,16 +115,24 @@ export const ResourceProvider = ({ children }: { children: ReactNode }) => {
       try {
         const { data, error: insertError } = await supabase
           .from('resources')
-          .insert([{ ...resourceData, user_id: user.id }])
+          .insert([dbPayload])
           .select();
 
-        if (insertError) throw insertError;
+        if (insertError) {
+          console.error('Supabase insert error:', insertError);
+          throw insertError;
+        }
         
-        const inserted = data[0];
-        setResources(prev => [inserted, ...prev]);
-        return inserted;
-      } catch (err) {
-        console.warn('Supabase add failed, inserting locally:', err);
+        if (data && data.length > 0) {
+          const inserted = {
+            ...resourceData,
+            ...data[0]
+          };
+          setResources(prev => [inserted, ...prev.filter(r => String(r.id) !== String(inserted.id))]);
+          return inserted;
+        }
+      } catch (err: any) {
+        console.warn('Supabase add failed, inserting locally:', err?.message || err);
       }
     }
 
@@ -124,7 +144,7 @@ export const ResourceProvider = ({ children }: { children: ReactNode }) => {
       await AsyncStorage.setItem('local_resources', JSON.stringify(updatedList));
 
       // Append to state
-      setResources(prev => [newResource, ...prev]);
+      setResources(prev => [newResource, ...prev.filter(r => String(r.id) !== String(newResource.id))]);
       return newResource;
     } catch (err) {
       console.error('Failed to save resource locally:', err);

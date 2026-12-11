@@ -314,8 +314,10 @@ const Dashboard = () => {
   const [weatherTemp, setWeatherTemp] = useState('32°C');
   const [weatherCondition, setWeatherCondition] = useState(isTamil ? 'வெயில்' : 'Sunny');
 
-  // Real Buyers state loaded from Supabase profiles
+  // Real Buyers & Farmers state loaded from Supabase profiles
   const [buyers, setBuyers] = useState([]);
+  const [farmers, setFarmers] = useState([]);
+  const [buyerNearbyPool, setBuyerNearbyPool] = useState('residues'); // 'residues' | 'farmers'
   const [allProfiles, setAllProfiles] = useState([]);
   const [buyersLoading, setBuyersLoading] = useState(true);
 
@@ -336,7 +338,7 @@ const Dashboard = () => {
           setAllProfiles(data);
         }
 
-        // Exclude Farmer/Seller accounts from buyers list! Only keep real database accounts with role = buyer/trader
+        // 1. Registered Buyers list (role = buyer/trader)
         const registeredBuyers = (data || [])
           .filter(p => String(p.id) !== String(user?.id) && p.role && (p.role.toLowerCase() === 'buyer' || p.role.toLowerCase() === 'trader'))
           .map(p => {
@@ -362,7 +364,45 @@ const Dashboard = () => {
             };
           });
 
+        // 2. Registered Farmers & Sellers list
+        const registeredFarmers = (data || [])
+          .filter(p => !p.role || p.role.toLowerCase() === 'farmer' || p.role.toLowerCase() === 'seller')
+          .map(p => {
+            const coords = getCoordinatesForLocation(p.location);
+            const isUserSeller = Boolean(user && (
+              String(p.id) === String(user.id) ||
+              (user.user_metadata?.phone && p.phone && user.user_metadata.phone.replace(/\D/g, '') === p.phone.replace(/\D/g, '')) ||
+              (user.user_metadata?.full_name && p.full_name && user.user_metadata.full_name.trim().toLowerCase() === p.full_name.trim().toLowerCase())
+            ));
+            const farmerListings = resources.filter(r => String(r.user_id) === String(p.id));
+            const listedTitles = farmerListings.length > 0 
+              ? farmerListings.map(r => r.title) 
+              : (p.listed_crops || []);
+
+            return {
+              id: p.id,
+              name: p.full_name || 'Agri Farmer',
+              nameTa: p.full_name || 'விவசாயி',
+              farmName: p.farm_name || '',
+              type: p.farm_name ? `${p.farm_name}` : (isTamil ? 'விவசாய உற்பத்தியாளர்' : 'Agricultural Producer'),
+              typeTa: p.farm_name ? `${p.farm_name}` : 'விவசாய உற்பத்தியாளர்',
+              lat: coords.lat,
+              lng: coords.lng,
+              phone: p.phone || '+91 80720 95395',
+              locationName: p.location ? p.location.split('|')[0] : 'Tamil Nadu',
+              locationNameTa: p.location ? p.location.split('|')[0] : 'தமிழ்நாடு',
+              rating: 4.9,
+              reviews: 16,
+              verified: true,
+              listings: farmerListings,
+              listingsCount: Math.max(farmerListings.length, p.listings_count || 0),
+              listedCrops: listedTitles,
+              isUserSeller
+            };
+          });
+
         setBuyers(registeredBuyers);
+        setFarmers(registeredFarmers);
       } catch (err) {
         console.error('Error fetching real buyers in Dashboard:', err);
       } finally {
@@ -551,7 +591,7 @@ const Dashboard = () => {
 
   // Real-time Data calculations
   const isBuyer = user?.user_metadata?.role?.toLowerCase() === 'buyer';
-  const userResources = resources.filter(r => r.user_id === user?.id);
+  const userResources = resources.filter(r => user && String(r.user_id) === String(user.id));
   const totalResources = userResources.length;
   const expectedProfitVal = userResources.reduce((sum, r) => sum + (Number(r.price) || 0), 0);
   const expectedProfit = `₹ ${expectedProfitVal.toLocaleString('en-IN')}`;
@@ -677,6 +717,13 @@ const Dashboard = () => {
     let sellerName = res.seller_name || res.sellerName || matchedProfile?.full_name || matchedProfile?.name || 'Agri Farmer';
     let sellerPhone = res.seller_phone || res.sellerPhone || matchedProfile?.phone || '';
 
+    // Check if viewing user owns this resource via their seller account
+    const isUserResource = Boolean(user && (
+      String(res.user_id) === String(user.id) ||
+      (user.user_metadata?.phone && sellerPhone && user.user_metadata.phone.replace(/\D/g, '') === sellerPhone.replace(/\D/g, '')) ||
+      (user.user_metadata?.full_name && sellerName && user.user_metadata.full_name.trim().toLowerCase() === sellerName.trim().toLowerCase())
+    ));
+
     // If viewing user owns this resource, display their exact registered metadata name & phone
     if (user && String(res.user_id) === String(user.id)) {
       sellerName = user.user_metadata?.full_name || sellerName;
@@ -684,13 +731,15 @@ const Dashboard = () => {
     }
 
     // Check if recommended
-    const isRecommended = distance < 30;
+    const isRecommended = isUserResource || distance < 30;
     const aiRec = {
       recommended: isRecommended,
-      badge: isTamil ? 'பரிந்துரைக்கப்படும் விற்பனையாளர்' : 'Recommended Seller',
-      reason: isTamil 
-        ? `சிறந்த விலை & உங்களின் வட்டாரத்திற்கு மிக அருகில் (${distance} கிமீ) உள்ளது!`
-        : `Great price & very close to your location (${distance} km)!`
+      badge: isUserResource ? (isTamil ? 'உங்கள் விற்பனைப் பட்டியல்' : 'Your Seller Listing') : (isTamil ? 'பரிந்துரைக்கப்படும் விற்பனையாளர்' : 'Recommended Seller'),
+      reason: isUserResource
+        ? (isTamil ? 'இது உங்களின் சொந்த விற்பனையாளர் பட்டியலாகும்!' : 'This listing was posted by your seller account!')
+        : (isTamil 
+          ? `சிறந்த விலை & உங்களின் வட்டாரத்திற்கு மிக அருகில் (${distance} கிமீ) உள்ளது!`
+          : `Great price & very close to your location (${distance} km)!`)
     };
 
     return {
@@ -737,17 +786,51 @@ const Dashboard = () => {
       needsTa: [res.quantity],
       aiRec,
       verified: true,
-      user_id: res.user_id
+      user_id: res.user_id,
+      isUserResource
     };
   })
   .sort((a, b) => {
+    if (a.isUserResource && !b.isUserResource) return -1;
+    if (!a.isUserResource && b.isUserResource) return 1;
     if (a.aiRec.recommended && !b.aiRec.recommended) return -1;
     if (!a.aiRec.recommended && b.aiRec.recommended) return 1;
     return a.distance - b.distance;
   });
 
+  // Process farmers & sellers list
+  const processedFarmers = farmers.map(farmer => {
+    const distance = calculateDistance(selectedLocation.lat, selectedLocation.lng, farmer.lat, farmer.lng);
+    const transportCost = calculateTransportCost(distance);
+    return {
+      ...farmer,
+      distance,
+      transportCost,
+      aiRec: {
+        recommended: farmer.isUserSeller || (farmer.listingsCount > 0 && distance < 120),
+        badge: farmer.isUserSeller ? (isTamil ? 'உங்கள் விற்பனையாளர் கணக்கு' : 'Your Seller Account') : (isTamil ? 'நம்பகமான விற்பனையாளர்' : 'Verified Producer'),
+        reason: farmer.isUserSeller
+          ? (isTamil ? 'இது உங்களின் சொந்த விற்பனையாளர் கணக்கு மற்றும் பட்டியல்கள்!' : 'This is your own registered seller account and active listings!')
+          : (isTamil ? `${farmer.listingsCount} பட்டியல்களுடன் உங்களின் வட்டாரத்திற்கு அருகில் உள்ளார்!` : `Active producer with ${farmer.listingsCount} verified crop residue listings nearby!`)
+      }
+    };
+  }).sort((a, b) => {
+    if (a.isUserSeller && !b.isUserSeller) return -1;
+    if (!a.isUserSeller && b.isUserSeller) return 1;
+    if (a.aiRec.recommended && !b.aiRec.recommended) return -1;
+    if (!a.aiRec.recommended && b.aiRec.recommended) return 1;
+    return a.distance - b.distance;
+  });
+
+  // Check if current user has a linked seller account
+  const linkedSellerAccount = processedFarmers.find(f => f.isUserSeller);
+
   // Apply category filter
-  const filteredBuyers = (!isBuyer ? processedBuyers : processedSellers).filter(item => {
+  const activeDashboardList = !isBuyer 
+    ? processedBuyers 
+    : (buyerNearbyPool === 'farmers' ? processedFarmers : processedSellers);
+
+  const filteredBuyers = activeDashboardList.filter(item => {
     if (activeFilter === 'All') return true;
     return item.type === activeFilter;
   });
@@ -798,6 +881,62 @@ const Dashboard = () => {
       </header>
 
       <main className="dashboard-main-content">
+        
+        {/* Linked Seller Account Banner (for buyers who also have seller accounts) */}
+        {isBuyer && linkedSellerAccount && (
+          <section className="animate-fade-in mb-3">
+            <div 
+              className="glass-card" 
+              style={{ 
+                background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.12) 0%, rgba(21, 128, 61, 0.05) 100%)',
+                border: '1.5px solid rgba(34, 197, 94, 0.35)',
+                padding: '1rem 1.25rem',
+                borderRadius: 'var(--radius-md)',
+                boxShadow: '0 4px 20px rgba(34, 197, 94, 0.08)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <div style={{ width: '44px', height: '44px', borderRadius: '50%', background: 'linear-gradient(135deg, #15803d 0%, #22c55e 100%)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.35rem', flexShrink: 0 }}>
+                    👨‍🌾
+                  </div>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <h4 style={{ margin: 0, fontSize: '0.98rem', fontWeight: '800', color: 'var(--color-primary-dark)' }}>
+                        {isTamil ? `இணைக்கப்பட்ட விற்பனையாளர்: ${linkedSellerAccount.name}` : `Linked Seller Account: ${linkedSellerAccount.name}`}
+                      </h4>
+                      <span style={{ fontSize: '0.62rem', background: '#22c55e', color: 'white', padding: '1px 7px', borderRadius: '12px', fontWeight: '800' }}>
+                        {isTamil ? 'செயலில் உள்ளது' : 'ACTIVE'}
+                      </span>
+                    </div>
+                    <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.78rem', color: '#475569' }}>
+                      {isTamil 
+                        ? `உங்களிடம் ${linkedSellerAccount.listingsCount} செயலில் உள்ள பட்டியல்கள் உள்ளன: ${linkedSellerAccount.listedCrops.join(', ') || 'கழிவுகள்'}.` 
+                        : `You have ${linkedSellerAccount.listingsCount} active listings: ${linkedSellerAccount.listedCrops.join(', ') || 'residues'}.`}
+                    </p>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => navigate('/marketplace?tab=residues&seller=MY_SELLER')}
+                    className="btn btn-sm"
+                    style={{ background: 'var(--color-primary)', color: 'white', border: 'none', fontSize: '0.78rem', padding: '0.45rem 0.9rem', borderRadius: '20px', fontWeight: '700', cursor: 'pointer' }}
+                  >
+                    🌾 {isTamil ? 'என் பட்டியல்களைப் பார்' : 'View My Listings'}
+                  </button>
+                  <button
+                    onClick={() => navigate('/profile')}
+                    className="btn btn-sm btn-secondary"
+                    style={{ fontSize: '0.78rem', padding: '0.45rem 0.9rem', borderRadius: '20px', cursor: 'pointer' }}
+                  >
+                    👤 {isTamil ? 'சுயவிவரம்' : 'Manage Profile'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
         
         {/* 2. Profit Analytics Card (Sellers only) */}
         {!isBuyer && (
@@ -895,27 +1034,34 @@ const Dashboard = () => {
               </>
             ) : (
               <>
-                <button className="action-btn" onClick={() => navigate('/marketplace')}>
+                <button className="action-btn" onClick={() => navigate('/marketplace?tab=residues')}>
                   <div className="action-icon bg-orange">
                     <Users size={28} color="white" />
                   </div>
                   <span>{isTamil ? 'பயிர்க்கழிவுகள்' : 'Browse Residues'}</span>
                 </button>
-                <button className="action-btn" onClick={() => navigate('/messages')}>
+                <button className="action-btn" onClick={() => navigate('/marketplace?tab=farmers')}>
                   <div className="action-icon bg-green">
+                    <Users size={28} color="white" />
+                  </div>
+                  <span>{isTamil ? 'விவசாயிகள்' : 'Browse Farmers'}</span>
+                </button>
+                {linkedSellerAccount && (
+                  <button className="action-btn" onClick={() => navigate('/marketplace?tab=residues&seller=MY_SELLER')}>
+                    <div className="action-icon bg-yellow">
+                      <Sparkles size={28} color="var(--color-primary-dark)" />
+                    </div>
+                    <span>{isTamil ? 'என் பட்டியல்கள்' : 'My Seller Listings'}</span>
+                  </button>
+                )}
+                <button className="action-btn" onClick={() => navigate('/messages')}>
+                  <div className="action-icon bg-indigo">
                     <MessageSquare size={28} color="white" />
                   </div>
                   <span>{isTamil ? 'செய்திகள்' : 'Chats'}</span>
                 </button>
-                <button className="action-btn" onClick={() => navigate('/market-insights')}>
-                  <div className="action-icon bg-purple">
-                    <TrendingUp size={28} color="white" />
-                  </div>
-                  <span>{isTamil ? 'சந்தை விவரம்' : 'Market Insights'}</span>
-                </button>
-
                 <button className="action-btn" onClick={() => navigate('/profile')}>
-                  <div className="action-icon bg-yellow">
+                  <div className="action-icon bg-purple">
                     <UserCircle size={28} color="var(--color-primary-dark)" />
                   </div>
                   <span>{isTamil ? 'சுயவிவரம்' : 'Profile'}</span>
@@ -931,16 +1077,57 @@ const Dashboard = () => {
             <div>
               <h3 className="section-title mb-0">
                 {isBuyer 
-                  ? (isTamil ? 'அருகிலுள்ள பயிர்க்கழிவுகள்' : 'Nearby Crop Residues')
+                  ? (buyerNearbyPool === 'farmers'
+                      ? (isTamil ? 'அருகிலுள்ள விவசாயிகள் & விற்பனையாளர்கள்' : 'Nearby Farmers & Sellers')
+                      : (isTamil ? 'அருகிலுள்ள பயிர்க்கழிவுகள்' : 'Nearby Crop Residues')
+                    )
                   : (isTamil ? 'அருகிலுள்ள வாங்குவோர்' : 'Nearby Buyers')
                 }
               </h3>
               <p className="text-xs text-muted mt-0">
                 {isBuyer
-                  ? (isTamil ? 'அருகிலுள்ள சிறந்த கழிவுகள் மற்றும் பரிந்துரைகள்' : 'AI-optimized crop residue recommendations')
+                  ? (isTamil ? 'AI அடிப்படையிலான சிறந்த பயிர்க்கழிவு பரிந்துரைகள்' : 'AI-optimized matching & logistics estimates')
                   : (isTamil ? 'AI அடிப்படையிலான சிறந்த தேவைகள் மற்றும் பரிந்துரைகள்' : 'AI-optimized matching & logistics estimates')
                 }
               </p>
+
+              {/* Sub-toggle for buyers: Residues vs Farmers */}
+              {isBuyer && (
+                <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.5rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => setBuyerNearbyPool('residues')}
+                    style={{
+                      padding: '0.3rem 0.75rem',
+                      borderRadius: '16px',
+                      fontSize: '0.75rem',
+                      fontWeight: '700',
+                      border: buyerNearbyPool === 'residues' ? 'none' : '1px solid rgba(0,0,0,0.1)',
+                      background: buyerNearbyPool === 'residues' ? 'var(--color-primary)' : '#ffffff',
+                      color: buyerNearbyPool === 'residues' ? '#ffffff' : 'var(--text-main)',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    🌾 {isTamil ? 'பயிர்க்கழிவுகள்' : 'Residues'} ({processedSellers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBuyerNearbyPool('farmers')}
+                    style={{
+                      padding: '0.3rem 0.75rem',
+                      borderRadius: '16px',
+                      fontSize: '0.75rem',
+                      fontWeight: '700',
+                      border: buyerNearbyPool === 'farmers' ? 'none' : '1px solid rgba(0,0,0,0.1)',
+                      background: buyerNearbyPool === 'farmers' ? 'var(--color-primary)' : '#ffffff',
+                      color: buyerNearbyPool === 'farmers' ? '#ffffff' : 'var(--text-main)',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    👨‍🌾 {isTamil ? 'விவசாயிகள்' : 'Farmers'} ({processedFarmers.length})
+                  </button>
+                </div>
+              )}
             </div>
             
             {/* GPS Simulator Pill */}
@@ -1141,12 +1328,38 @@ const Dashboard = () => {
 
                   <div className="buyer-card-header">
                     <div className="buyer-main-info">
-                      <div className="buyer-avatar-premium">
-                        <Users size={16} />
+                      <div className="buyer-avatar-premium" style={{ background: buyer.isUserSeller ? 'linear-gradient(135deg, #fef08a 0%, #fde047 100%)' : undefined }}>
+                        {isBuyer && buyerNearbyPool === 'farmers' ? <span style={{ fontSize: '1.1rem' }}>👨‍🌾</span> : <Users size={16} />}
                       </div>
                       <div>
-                        <div className="buyer-title-wrap">
+                        <div className="buyer-title-wrap" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                           <h4>{isTamil ? buyer.nameTa : buyer.name}</h4>
+                          {buyer.isUserSeller && (
+                            <span style={{ 
+                              background: '#fef08a', 
+                              color: '#854d0e', 
+                              border: '1px solid #fde047', 
+                              borderRadius: '12px', 
+                              padding: '2px 8px', 
+                              fontSize: '0.72rem', 
+                              fontWeight: 700 
+                            }}>
+                              ⭐ {isTamil ? 'உங்கள் கணக்கு' : 'Your Seller Account'}
+                            </span>
+                          )}
+                          {buyer.isUserResource && (
+                            <span style={{ 
+                              background: '#fef08a', 
+                              color: '#854d0e', 
+                              border: '1px solid #fde047', 
+                              borderRadius: '12px', 
+                              padding: '2px 8px', 
+                              fontSize: '0.72rem', 
+                              fontWeight: 700 
+                            }}>
+                              ⭐ {isTamil ? 'உங்கள் பட்டியல்' : 'Your Listing'}
+                            </span>
+                          )}
                           {buyer.verified && (
                             <span className="verified-badge-pill" title={isTamil ? 'சரிபார்க்கப்பட்டது' : 'Verified'}>
                               <CheckCircle2 size={12} />
@@ -1155,14 +1368,30 @@ const Dashboard = () => {
                         </div>
                         <p className="buyer-type-label">{isTamil ? buyer.typeTa : buyer.type}</p>
                         {isBuyer ? (
-                          <>
-                            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem', color: 'var(--color-primary-dark)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <span>👤</span> <span>{isTamil ? `விற்பனையாளர்: ${buyer.sellerName}` : `Seller: ${buyer.sellerName}`}</span>
-                            </p>
-                            <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <span>📞</span> <span>{buyer.sellerPhone || '+91 94420 89201'}</span>
-                            </p>
-                          </>
+                          buyerNearbyPool === 'farmers' ? (
+                            <>
+                              {buyer.farmName && (
+                                <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem', color: 'var(--color-primary-dark)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                  <span>🏡</span> <span>{buyer.farmName}</span>
+                                </p>
+                              )}
+                              <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <span>📞</span> <span>{buyer.phone || '+91 80720 95395'}</span>
+                              </p>
+                              <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <span>📍</span> <span>{isTamil ? buyer.locationNameTa : buyer.locationName}</span>
+                              </p>
+                            </>
+                          ) : (
+                            <>
+                              <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem', color: 'var(--color-primary-dark)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <span>👤</span> <span>{isTamil ? `விற்பனையாளர்: ${buyer.sellerName}` : `Seller: ${buyer.sellerName}`}</span>
+                              </p>
+                              <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <span>📞</span> <span>{buyer.sellerPhone || '+91 94420 89201'}</span>
+                              </p>
+                            </>
+                          )
                         ) : (
                           <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.75rem', color: 'var(--color-primary-dark)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <span>📞</span> <span>{buyer.phone || '+91 94420 89201'}</span>
@@ -1183,8 +1412,11 @@ const Dashboard = () => {
                       <span className="stat-text"><b>{buyer.rating}</b> ({buyer.reviews})</span>
                     </div>
                     <div className="stat-item">
-                      <span className={`demand-badge-pill ${isBuyer ? 'high' : buyer.demandLevel.toLowerCase()}`}>
-                        {isTamil ? buyer.demandLevelTa : buyer.demandLevel}
+                      <span className={`demand-badge-pill ${isBuyer && buyerNearbyPool !== 'farmers' ? 'high' : (buyer.demandLevel?.toLowerCase() || 'high')}`}>
+                        {buyerNearbyPool === 'farmers'
+                          ? (isTamil ? `${buyer.listingsCount || 0} பட்டியல்கள்` : `${buyer.listingsCount || 0} Listings`)
+                          : (isTamil ? buyer.demandLevelTa : buyer.demandLevel)
+                        }
                       </span>
                     </div>
                   </div>
@@ -1192,16 +1424,32 @@ const Dashboard = () => {
                   <div className="buyer-card-needs mt-3">
                     <span className="label-text">
                       {isBuyer 
-                        ? (isTamil ? 'பயிர்க்கழிவு அளவு:' : 'Available Quantity:') 
+                        ? (buyerNearbyPool === 'farmers'
+                            ? (isTamil ? 'விற்பனைப் பயிர்கள்:' : 'Active Crop Listings:')
+                            : (isTamil ? 'பயிர்க்கழிவு அளவு:' : 'Available Quantity:'))
                         : (isTamil ? 'தேவைப்படுகிறது:' : 'Looking for:')
                       }
                     </span>
                     <div className="needs-tags-container">
-                      {isTamil ? buyer.needsTa.map((need, index) => (
-                        <span key={index} className="need-tag-pill">{need}</span>
-                      )) : buyer.needs.map((need, index) => (
-                        <span key={index} className="need-tag-pill">{need}</span>
-                      ))}
+                      {buyerNearbyPool === 'farmers' ? (
+                        buyer.listedCrops && buyer.listedCrops.length > 0 ? (
+                          buyer.listedCrops.map((crop, index) => (
+                            <span key={index} className="need-tag-pill" style={{ background: '#e0f2fe', color: '#0369a1', borderColor: '#bae6fd' }}>
+                              🌾 {crop}
+                            </span>
+                          ))
+                        ) : (
+                          <span style={{ fontSize: '0.75rem', color: '#64748b', fontStyle: 'italic' }}>
+                            {isTamil ? 'பட்டியல்கள் எதுவும் இல்லை' : 'No active listings currently'}
+                          </span>
+                        )
+                      ) : (
+                        isTamil ? buyer.needsTa.map((need, index) => (
+                          <span key={index} className="need-tag-pill">{need}</span>
+                        )) : buyer.needs.map((need, index) => (
+                          <span key={index} className="need-tag-pill">{need}</span>
+                        ))
+                      )}
                     </div>
                   </div>
 
@@ -1213,59 +1461,111 @@ const Dashboard = () => {
                   )}
 
                   <div className="buyer-card-actions border-top pt-3 mt-3">
-                    <button 
-                      className="btn flex-1"
-                      onClick={() => handleNegotiate(buyer)}
-                      disabled={negotiatingId === buyer.id}
-                      style={{ 
-                        display: 'flex', 
-                        alignItems: 'center', 
-                        justifyContent: 'center', 
-                        gap: '8px', 
-                        fontSize: '0.88rem', 
-                        fontWeight: '600',
-                        padding: '0.65rem 1.2rem',
-                        borderRadius: '50px',
-                        border: '1.5px solid #a7f3d0',
-                        background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
-                        color: '#15803d',
-                        boxShadow: '0 2px 8px rgba(34, 197, 94, 0.12)',
-                        cursor: 'pointer',
-                        transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
-                      }}
-                    >
-                      <MessageCircle size={16} style={{ color: '#16a34a' }} />
-                      <span>{negotiatingId === buyer.id ? (isTamil ? 'திறக்கிறது...' : 'Opening...') : (isTamil ? 'செய்தி' : 'Message')}</span>
-                    </button>
+                    {buyerNearbyPool === 'farmers' ? (
+                      <>
+                        <button 
+                          className="btn flex-1"
+                          onClick={() => navigate(`/marketplace?tab=all&seller=${encodeURIComponent(buyer.name)}`)}
+                          style={{ 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            justifyContent: 'center', 
+                            gap: '8px', 
+                            fontSize: '0.88rem', 
+                            fontWeight: '600',
+                            padding: '0.65rem 1.2rem',
+                            borderRadius: '50px',
+                            border: '1.5px solid #a7f3d0',
+                            background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
+                            color: '#15803d',
+                            boxShadow: '0 2px 8px rgba(34, 197, 94, 0.12)',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <span>🌾 {isTamil ? 'பட்டியல்களைப் பார்' : 'View Listings'} ({buyer.listingsCount || 0})</span>
+                        </button>
 
-                    <button 
-                      className="btn flex-1"
-                      onClick={() => handleCallSimulation(buyer)}
-                      disabled={callingBuyer !== null}
-                      style={{ 
-                        display: 'flex', 
-                        alignItems: 'center', 
-                        justifyContent: 'center', 
-                        gap: '8px', 
-                        fontSize: '0.88rem', 
-                        fontWeight: '600',
-                        padding: '0.65rem 1.2rem',
-                        borderRadius: '50px',
-                        border: 'none',
-                        background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                        color: '#ffffff',
-                        boxShadow: '0 4px 14px rgba(16, 185, 129, 0.32)',
-                        cursor: 'pointer',
-                        transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
-                      }}
-                    >
-                      <Phone size={16} />
-                      <span>
-                        {callingBuyer === (isBuyer ? buyer.sellerName : (isTamil ? buyer.nameTa || buyer.name : buyer.name)) 
-                          ? (isTamil ? 'அழைக்கிறது...' : 'Calling...') 
-                          : (isBuyer ? (isTamil ? 'தொடர்புகொள்' : 'Call Seller') : (isTamil ? 'தொடர்புகொள்' : 'Call Buyer'))}
-                      </span>
-                    </button>
+                        <button 
+                          className="btn flex-1"
+                          onClick={() => handleCallSimulation(buyer)}
+                          disabled={callingBuyer !== null}
+                          style={{ 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            justifyContent: 'center', 
+                            gap: '8px', 
+                            fontSize: '0.88rem', 
+                            fontWeight: '600',
+                            padding: '0.65rem 1.2rem',
+                            borderRadius: '50px',
+                            border: 'none',
+                            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                            color: '#ffffff',
+                            boxShadow: '0 4px 14px rgba(16, 185, 129, 0.32)',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <Phone size={16} />
+                          <span>{isTamil ? 'தொடர்புகொள்' : 'Call'}</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button 
+                          className="btn flex-1"
+                          onClick={() => handleNegotiate(buyer)}
+                          disabled={negotiatingId === buyer.id}
+                          style={{ 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            justifyContent: 'center', 
+                            gap: '8px', 
+                            fontSize: '0.88rem', 
+                            fontWeight: '600',
+                            padding: '0.65rem 1.2rem',
+                            borderRadius: '50px',
+                            border: '1.5px solid #a7f3d0',
+                            background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
+                            color: '#15803d',
+                            boxShadow: '0 2px 8px rgba(34, 197, 94, 0.12)',
+                            cursor: 'pointer',
+                            transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
+                          }}
+                        >
+                          <MessageCircle size={16} style={{ color: '#16a34a' }} />
+                          <span>{negotiatingId === buyer.id ? (isTamil ? 'திறக்கிறது...' : 'Opening...') : (isTamil ? 'செய்தி' : 'Message')}</span>
+                        </button>
+
+                        <button 
+                          className="btn flex-1"
+                          onClick={() => handleCallSimulation(buyer)}
+                          disabled={callingBuyer !== null}
+                          style={{ 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            justifyContent: 'center', 
+                            gap: '8px', 
+                            fontSize: '0.88rem', 
+                            fontWeight: '600',
+                            padding: '0.65rem 1.2rem',
+                            borderRadius: '50px',
+                            border: 'none',
+                            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                            color: '#ffffff',
+                            boxShadow: '0 4px 14px rgba(16, 185, 129, 0.32)',
+                            cursor: 'pointer',
+                            transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
+                          }}
+                        >
+                          <Phone size={16} />
+                          <span>
+                            {callingBuyer === (isBuyer ? buyer.sellerName : (isTamil ? buyer.nameTa || buyer.name : buyer.name)) 
+                              ? (isTamil ? 'அழைக்கிறது...' : 'Calling...') 
+                              : (isBuyer ? (isTamil ? 'தொடர்புகொள்' : 'Call Seller') : (isTamil ? 'தொடர்புகொள்' : 'Call Buyer'))}
+                          </span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               ))

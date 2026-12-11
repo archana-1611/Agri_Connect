@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ImageBackground, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Sprout, Languages } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -22,7 +22,7 @@ export default function SplashScreen() {
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
         <LinearGradient
           colors={['#15803d', '#166534']}
-          style={StyleSheet.absoluteFillObject}
+          style={StyleSheet.absoluteFill}
         />
         <View style={{ backgroundColor: 'rgba(255, 255, 255, 0.15)', padding: 32, borderRadius: 80, marginBottom: 20 }}>
           <Sprout size={80} color="#eab308" />
@@ -40,39 +40,39 @@ export default function SplashScreen() {
 
   return (
     <View style={styles.container}>
-      <ImageBackground 
+      <Image 
         source={{ uri: 'https://images.unsplash.com/photo-1625246333195-78d9c38ad449?q=80&w=1000' }}
-        style={styles.backgroundImage}
+        style={StyleSheet.absoluteFill}
+        resizeMode="cover"
+      />
+      <LinearGradient
+        colors={['rgba(21, 128, 61, 0.7)', 'rgba(0, 0, 0, 0.8)']}
+        style={styles.overlay}
       >
-        <LinearGradient
-          colors={['rgba(21, 128, 61, 0.7)', 'rgba(0, 0, 0, 0.8)']}
-          style={styles.overlay}
-        >
-          <View style={styles.topBar}>
-            <TouchableOpacity style={styles.langButton} onPress={toggleLanguage}>
-              <Languages color="white" size={20} />
-              <Text style={styles.langText}>{isTamil ? 'English' : 'தமிழ்'}</Text>
-            </TouchableOpacity>
-          </View>
+        <View style={styles.topBar}>
+          <TouchableOpacity style={styles.langButton} onPress={toggleLanguage}>
+            <Languages color="white" size={20} />
+            <Text style={styles.langText}>{isTamil ? 'English' : 'தமிழ்'}</Text>
+          </TouchableOpacity>
+        </View>
 
-          <View style={styles.content}>
-            <View style={styles.logoContainer}>
-              <Sprout size={64} color="white" />
-            </View>
-            <Text style={styles.title}>{isTamil ? 'உழவர்வளம்' : 'AgriConnect'}</Text>
+        <View style={styles.content}>
+          <View style={styles.logoContainer}>
+            <Sprout size={64} color="white" />
           </View>
+          <Text style={styles.title}>{isTamil ? 'உழவர்வளம்' : 'AgriConnect'}</Text>
+        </View>
 
-          <View style={styles.footer}>
-            <TouchableOpacity 
-              style={styles.button} 
-              onPress={() => router.push('/auth')}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.buttonText}>{isTamil ? 'தொடங்கவும்' : 'Get Started'}</Text>
-            </TouchableOpacity>
-          </View>
-        </LinearGradient>
-      </ImageBackground>
+        <View style={styles.footer}>
+          <TouchableOpacity 
+            style={styles.button} 
+            onPress={() => router.push('/auth')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.buttonText}>{isTamil ? 'தொடங்கவும்' : 'Get Started'}</Text>
+          </TouchableOpacity>
+        </View>
+      </LinearGradient>
     </View>
   );
 }

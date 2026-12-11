@@ -71,12 +71,6 @@ export default function TabLayout() {
           tabBarIcon: ({ color }) => <User color={color} size={24} />,
         }}
       />
-      <Tabs.Screen
-        name="sustainability"
-        options={{
-          href: null,
-        }}
-      />
     </Tabs>
   );
 }

@@ -7,9 +7,13 @@
     "dev:frontend": "vite",
     "dev:backend": "npm --prefix backend run dev",
     "dev": "concurrently \"npm run dev:frontend\" \"npm run dev:backend\"",
+    "mobile:start": "npm --prefix agri-connect-mobile start",
+    "mobile:android": "npm --prefix agri-connect-mobile run android",
+    "mobile:web": "npm --prefix agri-connect-mobile run web",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:report:all": "node collabroom-tests/generate-all-tests-report.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.105.1",

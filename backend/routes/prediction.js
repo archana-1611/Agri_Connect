@@ -1,6 +1,17 @@
 import express from 'express';
+import { execFile } from 'child_process';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import util from 'util';
+import fs from 'fs';
+
+const execFilePromise = util.promisify(execFile);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const backendDir = path.resolve(__dirname, '..');
 
 const router = express.Router();
+
 
 // Trained AI Crop Prediction Model Parameters derived from crop_ai_training_dataset.csv
 const CROP_MODEL_PARAMS = {
@@ -174,10 +185,53 @@ const CROP_MODEL_PARAMS = {
   }
 };
 
+// Load complete 38 Tamil Nadu district profiles from gb_model_params.json or crop_model_params.json
+let DISTRICT_PROFILES = {};
+try {
+  const jsonPath = path.join(backendDir, 'gb_model_params.json');
+  const mlJsonPath = path.join(backendDir, '..', 'ml', 'gb_model_params.json');
+  const targetPath = fs.existsSync(jsonPath) ? jsonPath : mlJsonPath;
+  if (fs.existsSync(targetPath)) {
+    const rawData = JSON.parse(fs.readFileSync(targetPath, 'utf-8'));
+    if (rawData && rawData.district_intelligence) {
+      DISTRICT_PROFILES = rawData.district_intelligence;
+    }
+  }
+} catch (e) {
+  console.warn('Failed loading district_intelligence from json:', e.message);
+}
+
+// Fallback to Thanjavur if empty
+if (Object.keys(DISTRICT_PROFILES).length === 0) {
+  DISTRICT_PROFILES = {
+    Thanjavur: {
+      nameEn: 'Thanjavur',
+      nameTa: 'தஞ்சாவூர்',
+      region: 'Cauvery Delta Region (Rice Bowl)',
+      regionTa: 'காவிரி டெல்டா மண்டலம்',
+      soil: 'Alluvial River Basin Soil',
+      soilTa: 'வண்டல் மண்',
+      topCrops: ['Paddy', 'Banana', 'Sugarcane'],
+      yieldMod: { Paddy: 1.15, Banana: 1.10, Sugarcane: 1.05, Cotton: 0.95, Groundnut: 0.95, Millets: 0.90, Maize: 0.95, Coconut: 1.00 },
+      priceMod: { Paddy: 1.08, Banana: 1.05, Sugarcane: 1.02, Cotton: 1.00, Groundnut: 1.00, Millets: 1.00, Maize: 1.00, Coconut: 1.00 },
+      advantageEn: 'High water table and rich river alluvium; produces high-silica paddy straw with strong demand from local dairy farms and oyster mushroom cultivators.',
+      advantageTa: 'செழுமையான வண்டல் மண் மற்றும் பாசன வசதி; பால் பண்ணைகள் மற்றும் காளான் வளர்ப்புக்குத் தேவையான உயர்தர நெல் வைக்கோல் கிடைக்கும்.'
+    }
+  };
+}
+
+// GET /api/prediction/districts
+router.get('/districts', (req, res) => {
+  res.json({
+    success: true,
+    districts: Object.values(DISTRICT_PROFILES)
+  });
+});
+
 // POST /api/prediction/predict
 router.post('/predict', async (req, res) => {
   try {
-    const { crop, quantity, unit = 'hectare', planted_date } = req.body;
+    const { crop, quantity, unit = 'hectare', planted_date, district = 'Thanjavur' } = req.body;
 
     if (!crop || !quantity || !planted_date) {
       return res.status(400).json({ error: 'Please provide crop, quantity, and planted_date.' });
@@ -187,7 +241,13 @@ router.post('/predict', async (req, res) => {
       k => k.toLowerCase() === crop.toLowerCase()
     ) || 'Paddy';
 
+    // Normalize district
+    const districtKey = Object.keys(DISTRICT_PROFILES).find(
+      d => d.toLowerCase() === (district || '').toLowerCase()
+    ) || 'Thanjavur';
+
     const params = CROP_MODEL_PARAMS[cropKey];
+    const distProfile = DISTRICT_PROFILES[districtKey];
 
     // Unit conversion: 1 Acre = 0.404686 Hectare
     const numericQty = parseFloat(quantity) || 1;
@@ -195,11 +255,40 @@ router.post('/predict', async (req, res) => {
       ? numericQty * 0.404686
       : numericQty;
 
-    // AI Predictions
-    const predictedYieldTons = Math.round(quantityHectares * params.yieldPerHectare * 100) / 100;
-    const predictedSurplusTons = Math.round(quantityHectares * params.surplusPerHectare * 100) / 100;
-    const expectedProfitMainInr = Math.round(quantityHectares * params.profitMainPerHectare);
-    const expectedProfitSurplusInr = Math.round(quantityHectares * params.profitSurplusPerHectare);
+    let predictedYieldTons;
+    let predictedSurplusTons;
+    let expectedProfitMainInr;
+    let expectedProfitSurplusInr;
+    let modelUsed = 'GradientBoostingRegressor (Location-Aware v2.0)';
+
+    // Attempt inference using trained Gradient Boosting python model script in ml/ or backend/
+    try {
+      const projectRootDir = path.resolve(backendDir, '..');
+      let scriptPath = path.join(projectRootDir, 'ml', 'predict.py');
+      if (!fs.existsSync(scriptPath)) {
+        scriptPath = path.join(backendDir, 'predict.py');
+      }
+      const { stdout } = await execFilePromise('python', [scriptPath, cropKey, quantityHectares.toString(), planted_date, districtKey], { timeout: 2500 });
+      const pyRes = JSON.parse(stdout.trim());
+
+      if (pyRes && pyRes.success && pyRes.predictions) {
+        predictedYieldTons = Math.round(pyRes.predictions.Expected_Yield_Tons * 100) / 100;
+        predictedSurplusTons = Math.round(pyRes.predictions.Surplus_Quantity_Tons * 100) / 100;
+        expectedProfitMainInr = Math.round(pyRes.predictions.Expected_Profit_Main_INR);
+        expectedProfitSurplusInr = Math.round(pyRes.predictions.Expected_Profit_Surplus_INR);
+      } else {
+        throw new Error(pyRes.error || 'Invalid ML output');
+      }
+    } catch (mlErr) {
+      console.warn('Gradient Boosting inference fallback to location-adjusted params:', mlErr.message);
+      modelUsed = 'Location-Adjusted Parametric Baseline';
+      const yMod = distProfile.yieldMod[cropKey] || 1.0;
+      const pMod = distProfile.priceMod[cropKey] || 1.0;
+      predictedYieldTons = Math.round(quantityHectares * params.yieldPerHectare * yMod * 100) / 100;
+      predictedSurplusTons = Math.round(quantityHectares * params.surplusPerHectare * yMod * 100) / 100;
+      expectedProfitMainInr = Math.round(quantityHectares * params.profitMainPerHectare * yMod * pMod);
+      expectedProfitSurplusInr = Math.round(quantityHectares * params.profitSurplusPerHectare * yMod * pMod);
+    }
 
     // Calculate Harvest Date
     const plantedDt = new Date(planted_date);
@@ -210,13 +299,32 @@ router.post('/predict', async (req, res) => {
 
     return res.json({
       success: true,
+      model_info: {
+        algorithm: 'GradientBoostingRegressor (Multi-Output)',
+        model_version: modelUsed,
+        trained_dataset: 'crop_ai_location_dataset.csv',
+        features_used: ['Crop', 'District', 'Land_Area_Hectares', 'Cycle_Duration_Days']
+      },
       inputs: {
         crop: params.cropNameEn,
         crop_ta: params.cropNameTa,
+        district: distProfile.nameEn,
+        district_ta: distProfile.nameTa,
         entered_quantity: numericQty,
         unit: unit,
         quantity_hectares: Math.round(quantityHectares * 100) / 100,
         planted_date: planted_date
+      },
+      location_intelligence: {
+        district: distProfile.nameEn,
+        district_ta: distProfile.nameTa,
+        region: distProfile.region,
+        region_ta: distProfile.regionTa,
+        soil_type: distProfile.soil,
+        soil_type_ta: distProfile.soilTa,
+        top_crops: distProfile.topCrops,
+        biomass_advantage: distProfile.advantageEn,
+        biomass_advantage_ta: distProfile.advantageTa
       },
       predictions: {
         expected_yield_tons: predictedYieldTons,

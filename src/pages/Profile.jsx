@@ -3,6 +3,7 @@ import { useResources } from '../context/ResourceContext';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { supabase } from '../lib/supabase';
+import { api } from '../lib/api';
 import { useNavigate } from 'react-router-dom';
 import { 
   User as UserIcon, 
@@ -16,7 +17,9 @@ import {
   Trash2,
   BarChart2,
   Camera,
-  ArrowRight
+  ArrowRight,
+  RefreshCw,
+  Sparkles
 } from 'lucide-react';
 import './Auth.css';
 
@@ -53,8 +56,102 @@ const Profile = () => {
 
   const isBuyer = profileUser?.role?.toLowerCase() === 'buyer';
 
-  const userListings = resources.filter(r => r.user_id === user?.id);
+  const [allProfiles, setAllProfiles] = useState([]);
+  const [roleSwitching, setRoleSwitching] = useState(false);
   const [inquiries, setInquiries] = useState({});
+
+  useEffect(() => {
+    const fetchProfiles = async () => {
+      try {
+        const data = await api.get('/profiles/all');
+        setAllProfiles(data || []);
+      } catch (e) {
+        console.error('Error fetching all profiles in Profile:', e);
+      }
+    };
+    fetchProfiles();
+  }, []);
+
+  const userPhoneClean = user?.user_metadata?.phone ? user.user_metadata.phone.replace(/\D/g, '') : '';
+  const userName = (user?.user_metadata?.full_name || '').toLowerCase().trim();
+
+  // Find other profiles that belong to the same person (matched by phone or name)
+  const linkedSellerProfiles = allProfiles.filter(p => {
+    if (!user) return false;
+    if (String(p.id) === String(user.id)) return false;
+    const pRole = (p.role || '').toLowerCase();
+    const isSellerRole = !pRole || pRole === 'farmer' || pRole === 'seller';
+    if (!isSellerRole) return false;
+
+    const pPhoneClean = (p.phone || '').replace(/\D/g, '');
+    const phoneMatches = Boolean(userPhoneClean && pPhoneClean && (userPhoneClean === pPhoneClean || userPhoneClean.endsWith(pPhoneClean) || pPhoneClean.endsWith(userPhoneClean)));
+    const nameMatches = Boolean(userName && p.full_name && userName === p.full_name.toLowerCase().trim());
+    
+    return phoneMatches || nameMatches;
+  });
+
+  // Calculate user's own listings + linked seller listings
+  const isLinkedResource = (r) => {
+    if (!user) return false;
+    if (String(r.user_id) === String(user.id)) return true;
+    const rSellerPhone = (r.seller_phone || r.sellerPhone || '').replace(/\D/g, '');
+    if (userPhoneClean && rSellerPhone && (userPhoneClean === rSellerPhone || userPhoneClean.endsWith(rSellerPhone) || rSellerPhone.endsWith(userPhoneClean))) {
+      return true;
+    }
+    if (linkedSellerProfiles.some(p => String(p.id) === String(r.user_id))) {
+      return true;
+    }
+    return false;
+  };
+
+  const userListings = resources.filter(isLinkedResource);
+
+  const handleToggleRole = async () => {
+    const newRole = isBuyer ? 'Farmer' : 'buyer';
+    const newRoleLabel = isBuyer 
+      ? (isTamil ? 'விற்பனையாளர் (விவசாயி)' : 'Seller (Farmer)') 
+      : (isTamil ? 'வாங்குபவர்' : 'Buyer');
+    
+    if (!window.confirm(isTamil 
+      ? `உங்கள் கணக்கு பயன்முறையை "${newRoleLabel}" என மாற்ற விரும்புகிறீர்களா?` 
+      : `Switch your account mode to "${newRoleLabel}"?`)) {
+      return;
+    }
+
+    try {
+      setRoleSwitching(true);
+      const { error: authError } = await supabase.auth.updateUser({
+        data: {
+          ...user.user_metadata,
+          role: newRole
+        }
+      });
+      if (authError) throw authError;
+
+      await supabase
+        .from('profiles')
+        .upsert({
+          id: user.id,
+          role: newRole,
+          full_name: editName || user.user_metadata?.full_name || '',
+          phone: editPhone || user.user_metadata?.phone || '',
+          location: user.user_metadata?.location || 'Coimbatore',
+          updated_at: new Date().toISOString()
+        });
+
+      setEditRole(newRole);
+      alert(isTamil 
+        ? `கணக்கு வெற்றிகரமாக ${newRoleLabel} பயன்முறைக்கு மாற்றப்பட்டது!` 
+        : `Successfully switched to ${newRoleLabel} mode!`);
+      
+      window.location.reload();
+    } catch (err) {
+      console.error('Error toggling role:', err);
+      alert('Error switching account mode: ' + err.message);
+    } finally {
+      setRoleSwitching(false);
+    }
+  };
 
   useEffect(() => {
     const fetchInquiries = async () => {
@@ -77,41 +174,6 @@ const Profile = () => {
 
     fetchInquiries();
   }, [user, resources]);
-
-  // Auto-migrate archana's role from Buyer to Farmer (Seller) if necessary
-  useEffect(() => {
-    const autoMigrateRole = async () => {
-      const name = user?.user_metadata?.full_name || '';
-      if (user && name.toLowerCase().includes('archana') && user.user_metadata?.role !== 'Farmer') {
-        try {
-          console.log("Auto-updating archana's user role to Farmer (Seller)...");
-          await supabase.auth.updateUser({
-            data: {
-              ...user.user_metadata,
-              role: 'Farmer'
-            }
-          });
-          // Also update db profiles table to match
-          await supabase
-            .from('profiles')
-            .upsert({
-              id: user.id,
-              full_name: name,
-              phone: user.user_metadata?.phone || '',
-              location: user.user_metadata?.location || 'Coimbatore',
-              updated_at: new Date().toISOString()
-            });
-          
-          setEditRole('Farmer');
-          window.location.reload();
-        } catch (err) {
-          console.error('Error auto-updating role:', err);
-        }
-      }
-    };
-    
-    autoMigrateRole();
-  }, [user]);
 
   useEffect(() => {
     if (!user) {
@@ -320,6 +382,36 @@ const Profile = () => {
           >
              <Settings size={16} /> <span>{isEditing ? (isTamil ? 'ரத்து செய்' : 'Cancel') : (isTamil ? 'சுயவிவரத்தை திருத்து' : 'Edit Profile')}</span>
           </button>
+
+          {/* 1-Click Role/Mode Switcher */}
+          <button 
+            onClick={handleToggleRole} 
+            disabled={roleSwitching}
+            className="btn flex-center"
+            style={{ 
+              background: isBuyer 
+                ? 'linear-gradient(135deg, #15803d 0%, #16a34a 100%)' 
+                : 'linear-gradient(135deg, #2563eb 0%, #3b82f6 100%)',
+              color: 'white', 
+              border: 'none', 
+              padding: '0.5rem 1.1rem', 
+              width: 'auto', 
+              fontSize: '0.8rem',
+              borderRadius: '50px',
+              fontWeight: '600',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
+              cursor: 'pointer'
+            }}
+          >
+            <RefreshCw size={14} className={roleSwitching ? 'animate-spin' : ''} />
+            <span>
+              {roleSwitching 
+                ? (isTamil ? 'மாற்றுகிறது...' : 'Switching...') 
+                : (isBuyer 
+                    ? (isTamil ? '🔄 விற்பனையாளர் பயன்முறைக்கு மாறு' : '🔄 Switch to Seller Mode') 
+                    : (isTamil ? '🔄 வாங்குபவர் பயன்முறைக்கு மாறு' : '🔄 Switch to Buyer Mode'))}
+            </span>
+          </button>
           
           {isBuyer && !isUpgrading && (
             <button 
@@ -340,6 +432,72 @@ const Profile = () => {
           </button>
         </div>
       </div>
+
+      {/* Linked Seller Accounts & Listings Card (Displayed for Buyers) */}
+      {isBuyer && (linkedSellerProfiles.length > 0 || userListings.length > 0) && (
+        <div className="glass-card mb-4 animate-fade-in" style={{
+          background: 'linear-gradient(135deg, #fefce8 0%, #fef9c3 100%)',
+          border: '1.5px solid #facc15',
+          borderRadius: '16px',
+          padding: '1.25rem'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <span style={{ fontSize: '1.3rem' }}>⭐</span>
+              <div>
+                <h4 style={{ margin: 0, color: '#854d0e', fontWeight: '800', fontSize: '0.95rem' }}>
+                  {isTamil ? 'இணைக்கப்பட்ட விற்பனையாளர் கணக்கு & பட்டியல்கள்' : 'Linked Seller Account & Active Listings'}
+                </h4>
+                <p style={{ margin: 0, fontSize: '0.78rem', color: '#a16207' }}>
+                  {isTamil 
+                    ? `உங்கள் கைபேசி எண்ணுடன் (${profileUser.phone || '8072095395'}) இணைக்கப்பட்ட விற்பனையாளர் பட்டியல்கள் உள்ளன.` 
+                    : `Seller account sharing your registered phone (${profileUser.phone || '8072095395'}) with ${userListings.length} active crop listing(s).`}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={handleToggleRole}
+              disabled={roleSwitching}
+              style={{
+                background: '#15803d',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '20px',
+                padding: '0.45rem 1rem',
+                fontSize: '0.78rem',
+                fontWeight: '700',
+                cursor: 'pointer',
+                boxShadow: '0 2px 6px rgba(21, 128, 61, 0.2)'
+              }}
+            >
+              🔄 {isTamil ? 'விற்பனையாளர் பயன்முறையில் நிர்வகி' : 'Switch to Seller Mode to Manage'}
+            </button>
+          </div>
+
+          {linkedSellerProfiles.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
+              {linkedSellerProfiles.map(p => (
+                <div key={p.id} style={{
+                  background: 'rgba(255, 255, 255, 0.85)',
+                  border: '1px solid #eab308',
+                  borderRadius: '10px',
+                  padding: '0.5rem 0.75rem',
+                  fontSize: '0.78rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem'
+                }}>
+                  <span>👨‍🌾</span>
+                  <div>
+                    <strong>{p.full_name}</strong> {p.farm_name && <span style={{ color: '#65a30d' }}>({p.farm_name})</span>}
+                    <span style={{ color: '#713f12', marginLeft: '6px' }}>• {p.listings_count || 0} {isTamil ? 'பட்டியல்கள்' : 'active listings'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       
       {/* 1.5. Seller Upgrade Form Panel */}
       {isUpgrading && isBuyer && (
@@ -498,12 +656,21 @@ const Profile = () => {
         </div>
       )}
 
-      {/* 3. My Listings Section (Only for Sellers) */}
-      {!isBuyer && (
+      {/* 3. My Listings Section (Visible for Sellers OR Buyers with listings) */}
+      {(!isBuyer || userListings.length > 0) && (
         <div className="listings-section mt-4">
-          <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.5rem'}}>
-             <Package size={24} color="var(--color-primary)" />
-             <h3 style={{margin: 0}} className="font-bold">{isTamil ? 'என் பட்டியல்கள்' : 'My Listings'} ({userListings.length})</h3>
+          <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '1.5rem', flexWrap: 'wrap'}}>
+             <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
+               <Package size={24} color="var(--color-primary)" />
+               <h3 style={{margin: 0}} className="font-bold">
+                 {isBuyer ? (isTamil ? '⭐ உங்கள் விற்பனையாளர் பட்டியல்கள்' : '⭐ Your Seller Listings') : (isTamil ? 'என் பட்டியல்கள்' : 'My Listings')} ({userListings.length})
+               </h3>
+             </div>
+             {isBuyer && (
+               <span style={{ fontSize: '0.75rem', background: '#fef08a', color: '#854d0e', padding: '3px 10px', borderRadius: '12px', fontWeight: '700' }}>
+                 {isTamil ? 'இணைக்கப்பட்ட விற்பனையாளர் கணக்கிலிருந்து' : 'From your linked seller account(s)'}
+               </span>
+             )}
           </div>
 
           <div className="my-listings-grid" style={{display: 'flex', flexDirection: 'column', gap: '1rem'}}>

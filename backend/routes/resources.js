@@ -13,10 +13,29 @@ const supabaseAdmin = supabaseServiceKey
 // GET /api/resources - Get all resources (public)
 router.get('/', async (req, res) => {
   try {
-    const { data: rawResources, error } = await supabasePublic
-      .from('resources')
-      .select('*')
-      .order('created_at', { ascending: false });
+    // Fetch resources from Supabase with retry logic for transient DNS/network blips
+    let rawResources = null;
+    let error = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const res = await supabasePublic
+          .from('resources')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (!res.error) {
+          rawResources = res.data;
+          error = null;
+          break;
+        } else {
+          error = res.error;
+        }
+      } catch (err) {
+        error = err;
+      }
+      if (attempt < 3) {
+        await new Promise(r => setTimeout(r, 600));
+      }
+    }
 
     if (error) throw error;
     if (!rawResources || rawResources.length === 0) {
@@ -67,12 +86,23 @@ router.get('/', async (req, res) => {
 // POST /api/resources - Add a new resource (authenticated)
 router.post('/', requireAuth, async (req, res) => {
   try {
-    const resourceData = req.body;
+    const { title, category, price, quantity, location, image_url, description } = req.body;
     
+    const dbPayload = {
+      title,
+      category,
+      price: typeof price === 'number' ? price : parseFloat(price) || 0,
+      quantity,
+      location,
+      image_url: image_url || 'https://images.unsplash.com/photo-1592860986161-0ae7901b001d?q=80&w=600',
+      description: description || '',
+      user_id: req.user.id
+    };
+
     // We insert using the scoped request client (req.supabase) to leverage RLS policies
     const { data, error } = await req.supabase
       .from('resources')
-      .insert([{ ...resourceData, user_id: req.user.id }])
+      .insert([dbPayload])
       .select();
 
     if (error) throw error;
